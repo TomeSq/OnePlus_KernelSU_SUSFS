@@ -33,7 +33,11 @@ on:
         description: 'Enter KernelSU build json'
         required: true
         type: string
-        default: '[{"type":"ksun","hash":"dev"}]'
+        default: '[{"type":"kazesu","hash":"main"}]'
+      op12_model:
+        description: 'OnePlus 12 config to build (e.g. OP12, OP12-6.1.118). Empty = all OP12 configs selected by op_model'
+        type: string
+        default: ''
       optimize_level:
         description: "Compiler optimization level"
         required: true
@@ -102,6 +106,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_HTTP_TIMEOUT: 600
+      OP12_MODEL: ${{ inputs.op12_model }}
     steps:
       - name: 📥 Checkout Code (to access configs/)
         uses: actions/checkout@v6
@@ -119,7 +124,7 @@ jobs:
           
           input="${{ github.event.inputs.op_model }}"
           ksu_options_raw='${{ github.event.inputs.ksu_options }}'
-          if ! ksu_options_normalized=$(echo "$ksu_options_raw" | jq -c 'map(if .type then .type |= ascii_upcase | if .hash == null then if .type == "KSUN" then .hash = "dev" elif .type == "KSU" then .hash = "main" else .hash end else . end else error("No type found") end)' 2>&1); then
+          if ! ksu_options_normalized=$(echo "$ksu_options_raw" | jq -c 'map(if .type then .type |= ascii_upcase | if .hash == null then if .type == "KSUN" then .hash = "dev" elif .type == "KSU" or .type == "KAZESU" then .hash = "main" else .hash end else . end else error("No type found") end)' 2>&1); then
             echo "::error::ksu_options validation failed: $ksu_options_normalized"
             exit 1
           fi
@@ -175,7 +180,8 @@ jobs:
               ;;
           esac
           
-          filtered=$(jq -c "$jq_filter" matrix.json)
+          # OnePlus 12 (pineapple) only: OP12 / OP12-<kernel version>. OP12r and other devices never match.
+          filtered=$(jq -c --arg m "$OP12_MODEL" "$jq_filter"' | map(select(.soc == "pineapple" and (.model | test("^OP12(-[0-9.]+)?$")) and ($m == "" or .model == $m)))' matrix.json)
           count=$(jq 'length' <<<"$filtered")
           
           filtered=$(echo "$filtered" | jq '
@@ -203,6 +209,9 @@ jobs:
             '[ $devices[0][] as $dev | $ksu_list[0][] as $ksu | ($dev + {ksu_type: $ksu.type, ksu_hash: $ksu.hash}) ]')
           
           rm ksu_temp.json
+
+          # KazeSU ships its own SUSFS as an LKM; the external susfs4ksu patches target KernelSU/KSUN, so never apply them.
+          merged_matrix=$(echo "$merged_matrix" | jq 'map(if .ksu_type == "KAZESU" then .susfs = false else . end)')
           final_count=$(echo "$merged_matrix" | jq 'length')
           
           echo "✅ Found $final_count device(s) to build"
@@ -218,6 +227,9 @@ jobs:
           if [ "$ksu_type" == "KSUN" ]; then
             KSU_REPO_OWNER="KernelSU-Next"
             KSU_REPO_NAME="KernelSU-Next"
+          elif [ "$ksu_type" == "KAZESU" ]; then
+            KSU_REPO_OWNER="KazeSU"
+            KSU_REPO_NAME="KazeSU"
           else
             KSU_REPO_OWNER="tiann"
             KSU_REPO_NAME="KernelSU"
@@ -373,8 +385,8 @@ jobs:
           echo "susfs_hash_android15_6_6=${susfs_hashes[android15-6.6]:-unknown}"   >> "$GITHUB_OUTPUT"
           echo "susfs_hash_android16_6_12=${susfs_hashes[android16-6.12]:-unknown}" >> "$GITHUB_OUTPUT"
           
-          # SUSFS_VERSION — only when releasing
-          if [ "${{ inputs.make_release }}" = "true" ]; then
+          # SUSFS_VERSION — only when releasing (KazeSU releases are tagged by KazeSU version in kazesu-release)
+          if [ "${{ inputs.make_release }}" = "true" ] && [ "$ksu_type" != "KAZESU" ]; then
             susfs_base_version="unknown"
             for key in "${active_keys[@]}"; do
               ver="${susfs_versions_per_key[$key]:-unknown}"
@@ -455,7 +467,7 @@ jobs:
           ksu_ref="${{ fromJSON(steps.set-matrix.outputs.ksu_options_normalized)[0].hash }}"
           
           ksu_display=""
-          if [ "$ksu_type" = "KSUN" ] || [ "$ksu_type" = "KSU" ]; then
+          if [ "$ksu_type" = "KSUN" ] || [ "$ksu_type" = "KSU" ] || [ "$ksu_type" = "KAZESU" ]; then
             if [[ "$ksu_ref" =~ ^[0-9a-f]{40}$ ]]; then
               ksu_display+="📌 \`$ksu_type\`, \`$ksu_ref\`"
             else
@@ -847,6 +859,75 @@ jobs:
           
           echo "::endgroup::"
 
+  # KazeSU: release notes are always generated (job summary + artifact); a draft release only with make_release.
+  kazesu-release:
+    needs: [set-op-model, build]
+    runs-on: ubuntu-24.04
+    if: |
+      !cancelled() &&
+      needs.build.result == 'success' &&
+      fromJSON(needs.set-op-model.outputs.ksu_options_normalized)[0].type == 'KAZESU'
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      REPO: ${{ github.repository }}
+      KSU_REF: ${{ fromJSON(needs.set-op-model.outputs.ksu_options_normalized)[0].hash }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      OPTIMIZE_LEVEL: ${{ inputs.optimize_level }}
+      MLGO: ${{ inputs.mlgo }}
+      CLEAN_BUILD: ${{ inputs.clean_build }}
+      MAKE_RELEASE: ${{ inputs.make_release }}
+    steps:
+      - name: 📥 Checkout scripts
+        uses: actions/checkout@v6
+        with:
+          sparse-checkout: scripts/
+          fetch-depth: 1
+
+      - name: 📥 Download Artifacts
+        uses: actions/download-artifact@v8
+        with:
+          path: ./dist
+          merge-multiple: true
+          skip-decompress: true
+
+      - name: 🏷️ Decide release tag
+        if: ${{ inputs.make_release }}
+        run: |
+          set -euo pipefail
+          zip=$(find dist -maxdepth 1 -name 'AK3_*_KAZESU_*.zip' | sort | head -n1)
+          [ -n "$zip" ] || { echo "::error::No KazeSU AnyKernel3 ZIP found"; exit 1; }
+          info=$(unzip -p "$zip" kazesu_build_info.txt)
+          tag_ver=$(sed -n 's/^kazesu_nearest_tag=//p' <<<"$info")
+          code=$(sed -n 's/^kazesu_version_code=//p' <<<"$info")
+          base="kazesu-${tag_ver}-${code}"
+          # Draft releases have no git tag yet, so number against release tag names (drafts included).
+          last=$(gh api --paginate "repos/$REPO/releases" --jq '.[].tag_name' | jq -Rr --arg p "${base}-r" 'select(startswith($p)) | ltrimstr($p) | tonumber? // empty' | sort -n | tail -n1)
+          echo "RELEASE_TAG=${base}-r$(( ${last:-0} + 1 ))" | tee -a "$GITHUB_ENV"
+          echo "RELEASE_TITLE=OnePlus 12 Kernel with KazeSU ${tag_ver} (${code})" >> "$GITHUB_ENV"
+
+      - name: 📝 Generate release notes
+        run: |
+          set -euo pipefail
+          bash scripts/kazesu-release-notes.sh dist dist/matrix.json > release_notes.md
+          cat release_notes.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: 📤 Upload release notes
+        uses: actions/upload-artifact@v7
+        with:
+          name: release_notes.md
+          path: release_notes.md
+          archive: false
+          retention-days: 90
+
+      - name: 🚀 Create draft release
+        if: ${{ inputs.make_release }}
+        run: |
+          set -euo pipefail
+          gh release create "$RELEASE_TAG" --repo "$REPO" --target "${{ github.sha }}" \
+            --title "$RELEASE_TITLE" --notes-file release_notes.md --draft \
+            dist/AK3_*_KAZESU_*.zip
+          echo "Draft release: $RELEASE_TAG" >> "$GITHUB_STEP_SUMMARY"
+
   trigger-release:
     needs: [set-op-model, build]
     runs-on: ubuntu-24.04
@@ -854,7 +935,8 @@ jobs:
       !cancelled() &&
       inputs.make_release == true &&
       needs.build.result == 'success' &&
-      needs.set-op-model.result == 'success'
+      needs.set-op-model.result == 'success' &&
+      fromJSON(needs.set-op-model.outputs.ksu_options_normalized)[0].type != 'KAZESU'
     env:
       REPO_OWNER: ${{ github.repository_owner }}
       REPO_NAME: ${{ github.event.repository.name }}
