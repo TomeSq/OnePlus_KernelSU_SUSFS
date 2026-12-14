@@ -13,6 +13,7 @@ inputs:
     options:
       - KSUN
       - KSU
+      - KAZESU
   ksu_branch_or_hash:
     description: 'KSU branch or commit hash (empty = auto-detect by ksu_type)'
     required: false
@@ -1017,6 +1018,14 @@ runs:
         echo "KSUVER=$KSU_VERSION" >> $GITHUB_ENV
         echo "KernelSU Version: $KSU_VERSION"
         echo "✅ KernelSU added (commit: ${KSU_COMMIT_SHA:0:8})"
+        echo "::endgroup::"
+
+    - name: Add KazeSU
+      shell: bash
+      if: ${{ inputs.ksu_type == 'KAZESU' }}
+      run: |
+        echo "::group::Add KazeSU"
+        bash "$GITHUB_WORKSPACE/action-source/scripts/setup-kazesu.sh" setup "$KERNEL_PLATFORM_FOLDER" "${{ inputs.ksu_branch_or_hash }}"
         echo "::endgroup::"
 
     - name: Apply SUSFS Patches
@@ -2119,6 +2128,11 @@ runs:
         echo "============================================"
         echo "::endgroup::"
 
+    - name: Verify KazeSU
+      shell: bash
+      if: ${{ inputs.ksu_type == 'KAZESU' }}
+      run: bash "$GITHUB_WORKSPACE/action-source/scripts/setup-kazesu.sh" verify "$KERNEL_PLATFORM_FOLDER" "${{ inputs.ksu_branch_or_hash }}"
+
     - name: 📊 ccache Post-Build Statistics
       id: ccache_stats
       if: ${{ success() && (inputs.clean == false || inputs.clean == 'false') }}
@@ -2395,6 +2409,8 @@ runs:
           if [ "$KSU_SHA" != "unknown" ]; then
             if [ "${{ inputs.ksu_type }}" = "KSUN" ]; then
               echo "| **KSUN Commit** | [\`${KSU_SHA:0:8}\`](https://github.com/KernelSU-Next/KernelSU-Next/commit/$KSU_SHA) |"
+            elif [ "${{ inputs.ksu_type }}" = "KAZESU" ]; then
+              echo "| **KazeSU Commit** | [\`${KSU_SHA:0:8}\`](https://github.com/KazeSU/KazeSU/commit/$KSU_SHA) |"
             else
               echo "| **KSU Commit** | [\`${KSU_SHA:0:8}\`](https://github.com/tiann/KernelSU/commit/$KSU_SHA) |"
             fi
