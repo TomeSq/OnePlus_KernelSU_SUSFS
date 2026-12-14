@@ -33,7 +33,11 @@ on:
         description: 'Enter KernelSU build json'
         required: true
         type: string
-        default: '[{"type":"ksun","hash":"dev"}]'
+        default: '[{"type":"kazesu","hash":"main"}]'
+      op12_model:
+        description: 'OnePlus 12 config to build (e.g. OP12, OP12-6.1.118). Empty = all OP12 configs selected by op_model'
+        type: string
+        default: ''
       optimize_level:
         description: "Compiler optimization level"
         required: true
@@ -102,6 +106,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_HTTP_TIMEOUT: 600
+      OP12_MODEL: ${{ inputs.op12_model }}
     steps:
       - name: 📥 Checkout Code (to access configs/)
         uses: actions/checkout@v6
@@ -119,7 +124,7 @@ jobs:
           
           input="${{ github.event.inputs.op_model }}"
           ksu_options_raw='${{ github.event.inputs.ksu_options }}'
-          if ! ksu_options_normalized=$(echo "$ksu_options_raw" | jq -c 'map(if .type then .type |= ascii_upcase | if .hash == null then if .type == "KSUN" then .hash = "dev" elif .type == "KSU" then .hash = "main" else .hash end else . end else error("No type found") end)' 2>&1); then
+          if ! ksu_options_normalized=$(echo "$ksu_options_raw" | jq -c 'map(if .type then .type |= ascii_upcase | if .hash == null then if .type == "KSUN" then .hash = "dev" elif .type == "KSU" or .type == "KAZESU" then .hash = "main" else .hash end else . end else error("No type found") end)' 2>&1); then
             echo "::error::ksu_options validation failed: $ksu_options_normalized"
             exit 1
           fi
@@ -175,7 +180,8 @@ jobs:
               ;;
           esac
           
-          filtered=$(jq -c "$jq_filter" matrix.json)
+          # OnePlus 12 (pineapple) only: OP12 / OP12-<kernel version>. OP12r and other devices never match.
+          filtered=$(jq -c --arg m "$OP12_MODEL" "$jq_filter"' | map(select(.soc == "pineapple" and (.model | test("^OP12(-[0-9.]+)?$")) and ($m == "" or .model == $m)))' matrix.json)
           count=$(jq 'length' <<<"$filtered")
           
           filtered=$(echo "$filtered" | jq '
@@ -203,6 +209,13 @@ jobs:
             '[ $devices[0][] as $dev | $ksu_list[0][] as $ksu | ($dev + {ksu_type: $ksu.type, ksu_hash: $ksu.hash}) ]')
           
           rm ksu_temp.json
+
+          # KazeSU ships its own SUSFS as an LKM; the external susfs4ksu patches target KernelSU/KSUN, so never apply them.
+          merged_matrix=$(echo "$merged_matrix" | jq 'map(if .ksu_type == "KAZESU" then .susfs = false else . end)')
+          if [ "${{ inputs.make_release }}" = "true" ] && jq -e 'any(.[]; .ksu_type == "KAZESU")' <<<"$merged_matrix" >/dev/null; then
+            echo "::error::make_release is not supported for KazeSU builds (tagging and release notes depend on SUSFS and KSUN/KSU)."
+            exit 1
+          fi
           final_count=$(echo "$merged_matrix" | jq 'length')
           
           echo "✅ Found $final_count device(s) to build"
@@ -218,6 +231,9 @@ jobs:
           if [ "$ksu_type" == "KSUN" ]; then
             KSU_REPO_OWNER="KernelSU-Next"
             KSU_REPO_NAME="KernelSU-Next"
+          elif [ "$ksu_type" == "KAZESU" ]; then
+            KSU_REPO_OWNER="KazeSU"
+            KSU_REPO_NAME="KazeSU"
           else
             KSU_REPO_OWNER="tiann"
             KSU_REPO_NAME="KernelSU"
@@ -455,7 +471,7 @@ jobs:
           ksu_ref="${{ fromJSON(steps.set-matrix.outputs.ksu_options_normalized)[0].hash }}"
           
           ksu_display=""
-          if [ "$ksu_type" = "KSUN" ] || [ "$ksu_type" = "KSU" ]; then
+          if [ "$ksu_type" = "KSUN" ] || [ "$ksu_type" = "KSU" ] || [ "$ksu_type" = "KAZESU" ]; then
             if [[ "$ksu_ref" =~ ^[0-9a-f]{40}$ ]]; then
               ksu_display+="📌 \`$ksu_type\`, \`$ksu_ref\`"
             else
