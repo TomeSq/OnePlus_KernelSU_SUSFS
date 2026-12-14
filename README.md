@@ -13,7 +13,8 @@
 |---|---|
 | `scripts/setup-kazesu.sh`（新規） | KazeSU の取得・組み込み（`setup`）、ビルド後の検証（`verify`）、ビルド情報の記録 |
 | `.github/actions/build-kernel/action.yml` | `ksu_type == KAZESU` のときだけ動く「Add KazeSU」「Verify KazeSU」ステップを追加。サマリーのコミットリンクに KazeSU を追加。既存のステップは変更なし |
-| `.github/workflows/build-kernel-release.yml` | 既定を KazeSU の `main` に変更。KazeSU の ref を解決。ビルド対象を OP12 に限定。`op12_model` 入力を追加。KazeSU では外部 SUSFS を無効化し、Release を拒否 |
+| `scripts/kazesu-release-notes.sh`（新規） | KazeSU ビルドのリリースノートを、成果物の ZIP と matrix から作る |
+| `.github/workflows/build-kernel-release.yml` | 既定を KazeSU の `main` に変更。KazeSU の ref を解決。ビルド対象を OP12 に限定。`op12_model` 入力を追加。KazeSU では外部 SUSFS を無効化。KazeSU のときは、本家の `trigger-release` の代わりに `kazesu-release` ジョブを動かす |
 | `README.md` | この節を先頭に追加 |
 
 `configs/`・`manifests/`・カーネルソースの取得・ツールチェーン・ccache・AnyKernel3 は本家のものをそのまま使います。他機種の設定ファイルも削除していません。
@@ -55,6 +56,12 @@ KazeSU の SUSFS は、カーネルパッチではなく、実行時に読み込
 
 成果物は Artifacts に `AK3_OP12_<OS>_<カーネル版>_KAZESU_<バージョンコード>.zip` としてアップロードされます。ZIP には `Image` のほか、`kazesu_build_info.txt`（KazeSU のリポジトリ・コミット・バージョン・UAPI、manifest の各プロジェクトのコミット）と `OP12_<OS>.txt` が入ります。同じ内容はジョブサマリーにも出ます。
 
+ビルドが成功すると、`kazesu-release` ジョブがリリースノートを作り、ジョブサマリーと Artifacts の `release_notes.md` に出します。`make_release=true` のときは、ZIP を添付したドラフトリリースも作ります。
+
+- タグ名は `kazesu-<直近の KazeSU タグ>-<バージョンコード>-r<番号>` です（例: `kazesu-v1.0.1-35418-r1`）。同じ版で作り直すと番号が増えます。
+- ドラフトなので公開されません。Releases で内容を確認してから Publish してください。タグは Publish したときに作られます。
+- Manager の APK は添付しません。リリースノートには、KazeSU の Releases へのリンクだけを載せます。
+
 ## ビルドパラメーター
 
 | 入力 | 既定値 | 説明 |
@@ -62,7 +69,7 @@ KazeSU の SUSFS は、カーネルパッチではなく、実行時に読み込
 | `ksu_options` | `[{"type":"kazesu","hash":"main"}]` | `hash` には KazeSU のブランチ・タグ・コミットを指定します。`type` に `ksun`・`ksu` も指定できます（その場合は本家どおり SUSFS が入ります）。要素は1つだけにしてください（解決されるのは先頭の要素のハッシュだけ） |
 | `op_model` | `A14+15+16` | Android バージョン、または `android14-6.1` のような GKI 版で絞り込みます。結果は OP12 の設定だけになります |
 | `op12_model` | 空 | `OP12`・`OP12-6.1.118` などで、設定を1つに絞ります。空なら、`op_model` で選ばれた OP12 の設定をすべてビルドします |
-| `make_release` | `false` | KazeSU では未対応です。`true` にするとエラーで止まります |
+| `make_release` | `false` | `true` にすると、ZIP とリリースノートを入れたドラフトリリースを作ります |
 | `optimize_level`・`mlgo`・`clean_build`・`debug`・`mirror_toolchains`・`build_timestamp` | 本家と同じ | 本家と同じ意味です |
 | `*_susfs_branch_or_commit` | 空 | KazeSU のビルドでは使いません |
 
@@ -122,7 +129,7 @@ OnePlusOSS のカーネル更新は、本家が `manifests/` と `configs/` を�
 - 実機での動作（起動、root、Manager の認識）は未検証です。ビルドの成功は、実機で動くことを意味しません。
 - 外部 SUSFS は無効です。KazeSU 内蔵の SUSFS（LKM）は、このビルドでは生成も同梱もしません。KazeSU Manager から利用できるかは未検証です。
 - KPM は無効です（`CONFIG_KPM` は既定の n のまま）。
-- GitHub Releases への公開は KazeSU では未対応です。
+- KazeSU のリリースは、本家の `trigger-release`（SUSFS のバージョンでタグを付け、KSUN の Manager を添付する）を使いません。リリースノートの書式も本家とは別です。
 - カーネルのバージョン文字列は、detached HEAD なので `v<タグ>-<短縮ハッシュ>@HEAD` になります。
 - manifest のプロジェクトのうちブランチ指定のものは、Add KazeSU の時点で `ls-remote` したコミットを記録します。ソースを取得してからこの時点までにブランチが更新されると、記録がずれることがあります。
 - KazeSU の preinit は、ビルド時に `usr/include` が無いと無効になります。有効になっているかは未確認です（`build.log` の `preinit disabled` で確認できます）。
