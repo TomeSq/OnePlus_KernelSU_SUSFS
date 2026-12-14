@@ -40,6 +40,8 @@ KazeSU の SUSFS は、カーネルパッチではなく、実行時に読み込
    ```
 
 3. `kazesu` ブランチを push します。シークレットの登録は不要です（`GITHUB_TOKEN` だけを使います）。
+4. フォークを作った直後は、ワークフローが登録されていません（API の `actions/workflows` が 0 件で、`gh workflow run` が `HTTP 404 ... not found on the default branch` になります）。Settings → General → Default branch を一時的に `kazesu` へ切り替えると登録されます。登録されたら `main` に戻してください。戻しても登録は残ります。
+5. 初回のビルドでは `mirror_toolchains=true` を指定します。ビルドに使うツールチェーン（clang・build-tools・AnyKernel3）は、自分のリポジトリの Release `toolchain-cache` から取得する仕組みです。このミラーが無いと、ソースの取得で `Toolchain ... NOT FOUND in GitHub Release cache!` と出て失敗します。2回目以降は、manifest のツールチェーンが変わったときだけ指定すれば足ります。`mirror-toolchains.yml` は毎週日曜にも、既定ブランチで自動実行されます。
 
 ## GitHub Actions の実行方法
 
@@ -106,6 +108,7 @@ OnePlusOSS のカーネル更新は、本家が `manifests/` と `configs/` を�
 
 1. `gh run view <run-id> -R TomeSq/OnePlus_KernelSU_SUSFS --log-failed` で、失敗したステップのログを確認します。
 2. 失敗したステップごとの見方は次のとおりです。
+   - Build Kernel の中のソース取得で `Toolchain ... NOT FOUND in GitHub Release cache!` と出る: ツールチェーンのミラーがありません。`mirror_toolchains=true` で再実行してください。
    - `set-op-model`:
      - `Ref/Hash ... does not exist`: 指定した ref が KazeSU に存在しません。
      - `No config files found`: OP12 の絞り込みで設定が0件になりました。
