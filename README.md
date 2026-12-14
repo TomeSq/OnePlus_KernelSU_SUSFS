@@ -1,3 +1,132 @@
+# OnePlus 12 向け KazeSU カーネル（kazesu ブランチ）
+
+このブランチは [WildKernels/OnePlus_KernelSU_SUSFS](https://github.com/WildKernels/OnePlus_KernelSU_SUSFS) のフォークで、OnePlus 12（OP12、SM8650、pineapple）向けに [KazeSU](https://github.com/KazeSU/KazeSU) を組み込んだカーネルを GitHub Actions でビルドするための変更だけを持ちます。この節の後ろは WildKernels 本家の README で、変更していません。
+
+## 構成と設計方針
+
+| ブランチ | 役割 |
+|---|---|
+| `main` | WildKernels 本家（`upstream/main`）との同期専用。独自の変更は入れない |
+| `kazesu` | KazeSU 対応と OnePlus 12 専用化の変更 |
+
+| ファイル | 変更 |
+|---|---|
+| `scripts/setup-kazesu.sh`（新規） | KazeSU の取得・組み込み（`setup`）、ビルド後の検証（`verify`）、ビルド情報の記録 |
+| `.github/actions/build-kernel/action.yml` | `ksu_type == KAZESU` のときだけ動く「Add KazeSU」「Verify KazeSU」ステップを追加。サマリーのコミットリンクに KazeSU を追加。既存のステップは変更なし |
+| `.github/workflows/build-kernel-release.yml` | 既定を KazeSU の `main` に変更。KazeSU の ref を解決。ビルド対象を OP12 に限定。`op12_model` 入力を追加。KazeSU では外部 SUSFS を無効化し、Release を拒否 |
+| `README.md` | この節を先頭に追加 |
+
+`configs/`・`manifests/`・カーネルソースの取得・ツールチェーン・ccache・AnyKernel3 は本家のものをそのまま使います。他機種の設定ファイルも削除していません。
+
+### KazeSU の取得方法
+
+- KazeSU はフォークせず、ビルドのたびに `https://github.com/KazeSU/KazeSU.git` から取得します。
+- ワークフロー開始時に、指定した ref（ブランチ・タグ・コミット）を GitHub API で40桁のコミットハッシュに解決します。そのハッシュで checkout し、一致しなければ失敗します。
+- 本家の `kernel/setup.sh` は使いません。setup.sh は GitHub 以外のサーバー（`git.zako.shirkneko.top`）から clone し、checkout に失敗しても既定ブランチのまま続行するためです。シンボリックリンクと `drivers/Makefile`・`drivers/Kconfig` への登録は、setup.sh と同じ形で `setup-kazesu.sh` が行います。
+- KazeSU の `kernel/Kbuild` は、ビルド中に同じ外部サーバーへ curl してバージョンを決めます。`setup-kazesu.sh` はこの2行（`KSU_RELEASE_VER`・`RELEASE_COMMITS`）を、取得したコミットから計算した固定値に置き換えます。バージョンコードは Manager と同じ式（`30000 + rev-list --count HEAD + 996`）です。
+- defconfig には `CONFIG_KSU=y` と `CONFIG_KSU_TRACEPOINT_HOOK=y` を追加します。OP12 の gki_defconfig には、tracepoint 方式に必要な `CONFIG_KPROBES=y` が元から入っています。
+
+### SUSFS
+
+KazeSU の SUSFS は、カーネルパッチではなく、実行時に読み込む LKM（`kernel/susfs/` の `susfs_guard_lkm.ko`）として実装されています。WildKernels が当てる外部 SUSFS パッチ（susfs4ksu の `50_add_susfs_in_*.patch`、`10_enable_susfs_for_ksu.patch`、KSUN 向けの修正パッチ）は KernelSU・KernelSU Next を前提にしていて、KazeSU との互換は確認できていません。このため KazeSU のビルドでは、設定ファイルの `susfs` を無視して外部 SUSFS を適用しません。SUSFS をカーネルに組み込む対応が要る場合は、このビルドとは分けて検討してください。
+
+## 初回セットアップ
+
+1. フォークの Actions タブで、ワークフローを有効にします。
+2. ローカルに upstream を登録します（未登録の場合）。
+
+   ```bash
+   git remote add upstream https://github.com/WildKernels/OnePlus_KernelSU_SUSFS.git
+   ```
+
+3. `kazesu` ブランチを push します。シークレットの登録は不要です（`GITHUB_TOKEN` だけを使います）。
+
+## GitHub Actions の実行方法
+
+- UI: Actions →「Build and Release OnePlus Kernels」→「Run workflow」で、ブランチに `kazesu` を選びます。入力欄は選んだブランチのワークフローの内容で表示されます。
+- CLI:
+
+  ```bash
+  gh workflow run build-kernel-release.yml -R TomeSq/OnePlus_KernelSU_SUSFS --ref kazesu \
+    -f op_model=A16 -f op12_model=OP12 -f make_release=false
+  ```
+
+成果物は Artifacts に `AK3_OP12_<OS>_<カーネル版>_KAZESU_<バージョンコード>.zip` としてアップロードされます。ZIP には `Image` のほか、`kazesu_build_info.txt`（KazeSU のリポジトリ・コミット・バージョン・UAPI、manifest の各プロジェクトのコミット）と `OP12_<OS>.txt` が入ります。同じ内容はジョブサマリーにも出ます。
+
+## ビルドパラメーター
+
+| 入力 | 既定値 | 説明 |
+|---|---|---|
+| `ksu_options` | `[{"type":"kazesu","hash":"main"}]` | `hash` には KazeSU のブランチ・タグ・コミットを指定します。`type` に `ksun`・`ksu` も指定できます（その場合は本家どおり SUSFS が入ります）。要素は1つだけにしてください（解決されるのは先頭の要素のハッシュだけ） |
+| `op_model` | `A14+15+16` | Android バージョン、または `android14-6.1` のような GKI 版で絞り込みます。結果は OP12 の設定だけになります |
+| `op12_model` | 空 | `OP12`・`OP12-6.1.118` などで、設定を1つに絞ります。空なら、`op_model` で選ばれた OP12 の設定をすべてビルドします |
+| `make_release` | `false` | KazeSU では未対応です。`true` にするとエラーで止まります |
+| `optimize_level`・`mlgo`・`clean_build`・`debug`・`mirror_toolchains`・`build_timestamp` | 本家と同じ | 本家と同じ意味です |
+| `*_susfs_branch_or_commit` | 空 | KazeSU のビルドでは使いません |
+
+現在の OP12 の設定は次のとおりです。
+
+| model | OS | manifest |
+|---|---|---|
+| `OP12` | A14 | `oneplus_12_u.xml` |
+| `OP12` | A15 | `oneplus_12_v.xml` |
+| `OP12-6.1.75` | A15 | `oneplus_12_6.1.75_v.xml` |
+| `OP12` | A16 | `oneplus_12_w.xml` |
+| `OP12-6.1.118` | A16 | `oneplus_12_6.1.118_w.xml` |
+
+ビルド対象は、`soc` が `pineapple` で、model が `OP12` か `OP12-<版>` の設定です。本家が OP12 の設定を追加したときも、この名前の付け方なら自動で対象になります。OP12r など他機種は対象になりません。
+
+## KazeSU の更新を取り込む方法
+
+- `hash` が `main` のままなら、ワークフローを再実行するだけで、その時点の main の最新コミットでビルドされます。
+- 特定の版に固定したいときは、`hash` にタグ（例: `v1.0.1`）かコミットハッシュを指定します。
+- 使われたコミットは、Build Plan（`main (<ハッシュ>)`）、ジョブサマリーの KazeSU 表、ZIP 内の `kazesu_build_info.txt` で確認できます。
+- Manager は KazeSU の Releases にある `-release.apk` を使ってください。CI 版や debug 版は署名が違うため、カーネルに拒否されます。Manager とカーネルの互換の条件は UAPI バージョンが一致することです。`main` の UAPI が直近のリリースタグと違うと、Add KazeSU のステップが警告を出します。そのときは、対応する Manager がリリースされるのを待つか、`hash` にリリースタグを指定してください。
+- KazeSU 側で Kbuild のバージョン計算や組み込み方法が変わると、Add KazeSU のステップが原因を示して止まります。その場合は `scripts/setup-kazesu.sh` を更新してください。
+
+## WildKernels の upstream と同期する方法
+
+```bash
+git fetch upstream
+git switch main
+git merge --ff-only upstream/main
+git push origin main
+git switch kazesu
+git merge main
+git push origin kazesu
+```
+
+`kazesu` は rebase ではなく merge で更新してください（force push が要らなくなります）。コンフリクトが起きやすいのは、`build-kernel-release.yml` の matrix 生成と `action.yml` の KSU 関連ステップの周辺です。
+
+## OnePlusOSS のカーネル更新への追従
+
+OnePlusOSS のカーネル更新は、本家が `manifests/` と `configs/` を更新することで取り込まれます。上の手順で upstream と同期すれば、`kazesu` にも反映されます。新しい OP12 の設定が上の命名規則に沿っていれば、ワークフローの変更は不要です。
+
+## ビルドエラーの調査方法
+
+1. `gh run view <run-id> -R TomeSq/OnePlus_KernelSU_SUSFS --log-failed` で、失敗したステップのログを確認します。
+2. 失敗したステップごとの見方は次のとおりです。
+   - `set-op-model`:
+     - `Ref/Hash ... does not exist`: 指定した ref が KazeSU に存在しません。
+     - `No config files found`: OP12 の絞り込みで設定が0件になりました。
+   - Add KazeSU: エラーメッセージが原因を示します（Kbuild の行の一致数、外部サーバーの参照が残っている、checkout したコミットの不一致など）。
+   - Build Kernel: `build.log` を確認します。ログには `-- KazeSU version: ...` の行も出ます。KazeSU の変更が原因と思われるときは、`hash` に前のコミットを指定して切り分けます。
+   - Verify KazeSU: `NG` と表示された項目が、満たされなかった条件です。
+3. 詳しい成果物が要るときは、`debug=true` で再実行します。
+
+## 既知の制約と未検証事項
+
+- 実機での動作（起動、root、Manager の認識）は未検証です。ビルドの成功は、実機で動くことを意味しません。
+- 外部 SUSFS は無効です。KazeSU 内蔵の SUSFS（LKM）は、このビルドでは生成も同梱もしません。KazeSU Manager から利用できるかは未検証です。
+- KPM は無効です（`CONFIG_KPM` は既定の n のまま）。
+- GitHub Releases への公開は KazeSU では未対応です。
+- カーネルのバージョン文字列は、detached HEAD なので `v<タグ>-<短縮ハッシュ>@HEAD` になります。
+- manifest のプロジェクトのうちブランチ指定のものは、Add KazeSU の時点で `ls-remote` したコミットを記録します。ソースを取得してからこの時点までにブランチが更新されると、記録がずれることがあります。
+- KazeSU の preinit は、ビルド時に `usr/include` が無いと無効になります。有効になっているかは未確認です（`build.log` の `preinit disabled` で確認できます）。
+- ジョブサマリーと Build statistics では、KazeSU のバージョンが `KSU` という見出しで表示されます（本家の表示ロジックのまま）。
+
+---
+
 <div align="center">
 
 # 🔥 Wild Kernels for OnePlus (Oppo/Realme)
