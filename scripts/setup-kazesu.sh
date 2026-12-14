@@ -169,7 +169,8 @@ verify() {
   check "drivers/kernelsu -> KernelSU/kernel" "[ \"\$(realpath '$DRIVER_DIR/kernelsu')\" = \"\$(realpath '$KSU_DIR/kernel')\" ]"
   check "KazeSU の取得元が $KAZESU_REPO"     "[ \"\$(git -C '$KSU_DIR' remote get-url origin)\" = '$KAZESU_REPO' ]"
   check "KazeSU の HEAD が $SHA"              "[ \"\$(git -C '$KSU_DIR' rev-parse HEAD)\" = '$SHA' ]"
-  check "KazeSU が組み込みでビルドされた"     "[ -f '$KP/common/out/drivers/kernelsu/kernelsu.o' ]"
+  # 組み込み（obj-y）の複合オブジェクトは kernelsu.o にまとめられず、各 .o が built-in.a に入る
+  check "KazeSU が組み込みでビルドされた"     "[ -f '$KP/common/out/drivers/kernelsu/built-in.a' ] && [ -f '$KP/common/out/drivers/kernelsu/core/init.o' ]"
 
   [ "$fail" = 0 ] || die "KazeSU の組み込み検証に失敗"
   echo "✅ KazeSU verification passed"
