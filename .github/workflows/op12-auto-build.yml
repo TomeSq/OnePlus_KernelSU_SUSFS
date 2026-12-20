@@ -1,0 +1,63 @@
+name: OnePlus 12 (A16) Auto Build
+
+on:
+  schedule:
+    - cron: '30 */12 * * *' # Every 12 Hrs, offset from the Kernel Monitor so their status-page pushes don't collide
+  workflow_dispatch:
+
+concurrency:
+  group: op12-auto-build
+  cancel-in-progress: false
+
+jobs:
+  check-and-build:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write # push op12_a16_state.json to status-page
+      actions: write  # gh workflow run build-kernel-release.yml
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      OSS_BRANCH: oneplus/sm8650_b_16.0.0_oneplus12
+      STATE_FILE: op12_a16_state.json
+    steps:
+      - name: 📥 Checkout status-page
+        uses: actions/checkout@v6
+        with:
+          ref: status-page
+          path: status
+          fetch-depth: 0 # full history so a rejected push can be rebased
+
+      - name: 🔍 Compare OnePlusOSS HEADs and trigger build
+        run: |
+          set -euo pipefail
+          common=$(gh api "repos/OnePlusOSS/android_kernel_common_oneplus_sm8650/commits/$OSS_BRANCH" --jq .sha)
+          modules=$(gh api "repos/OnePlusOSS/android_kernel_modules_and_devicetree_oneplus_sm8650/commits/$OSS_BRANCH" --jq .sha)
+          new=$(jq -cn --arg b "$OSS_BRANCH" --arg c "$common" --arg m "$modules" '{branch:$b, common:$c, modules:$m}')
+          old=$(jq -c 'del(.updated_at)' "status/$STATE_FILE" 2>/dev/null || echo '{}')
+          echo "old: $old"
+          echo "new: $new"
+
+          if [ "$old" = "$new" ]; then
+            echo "✅ No change in \`$OSS_BRANCH\` (common \`${common:0:12}\`, modules \`${modules:0:12}\`). Build not triggered." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          gh workflow run build-kernel-release.yml --repo "$REPO" -f op_model=OP12-A16 -f make_release=true
+          echo "🚀 Change detected → build-kernel-release.yml (op_model=OP12-A16, make_release=true) triggered." >> "$GITHUB_STEP_SUMMARY"
+          echo "common \`${common:0:12}\`, modules \`${modules:0:12}\`" >> "$GITHUB_STEP_SUMMARY"
+
+          # State is saved once the build is dispatched; a failed build is not retried.
+          cd status
+          jq --arg t "$(date -u +%FT%TZ)" '. + {updated_at:$t}' <<<"$new" > "$STATE_FILE"
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add "$STATE_FILE"
+          git commit -m "chore: update OP12 A16 kernel state [skip ci]"
+          for i in 1 2 3; do
+            git push origin HEAD:status-page && exit 0
+            echo "⚠️ Push rejected, rebasing on status-page ($i/3)..."
+            git pull --rebase origin status-page
+          done
+          echo "::error::Failed to push $STATE_FILE to status-page"
+          exit 1
