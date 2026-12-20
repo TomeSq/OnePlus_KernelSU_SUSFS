@@ -330,6 +330,7 @@ jobs:
 
       - name: Manage Notification Issue
         if: steps.scanner.outputs.changes_found == 'true'
+        continue-on-error: true
         run: |
           gh label create "notification" --color "BFD4F2" --repo ${{ github.repository }} --force || true
           DATE_TITLE="Kernel Updates - $(date +'%Y-%m-%d')"

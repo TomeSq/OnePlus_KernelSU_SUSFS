@@ -28,6 +28,7 @@ on:
           - android14-6.1
           - android13-5.15
           - android12-5.10
+          - OP12-A16
         default: A14+15+16
       ksu_options:
         description: 'Enter KernelSU build json'
@@ -163,6 +164,9 @@ jobs:
               ;;
             A14)
               jq_filter="map(select(.os_version == \"A14\"))"
+              ;;
+            OP12-A16)
+              jq_filter="map(select(.model == \"OP12\" and .os_version == \"A16\"))"
               ;;
             android*-*.*)
               # Extract android version and kernel version
