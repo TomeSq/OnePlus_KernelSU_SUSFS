@@ -15,7 +15,7 @@
 | `scripts/setup-kazesu.sh`（新規） | KazeSU の取得・組み込み（`setup`）、ビルド後の検証（`verify`）、ビルド情報の記録 |
 | `.github/actions/build-kernel/action.yml` | `ksu_type == KAZESU` のときだけ動く「Add KazeSU」「Verify KazeSU」ステップを追加。サマリーのコミットリンクに KazeSU を追加。既存のステップは変更なし |
 | `scripts/kazesu-release-notes.sh`（新規） | KazeSU ビルドのリリースノートを、成果物の ZIP と matrix から作る |
-| `.github/workflows/build-kernel-release.yml` | 既定を KazeSU の `main` に変更。KazeSU の ref を解決。ビルド対象を OP12 に限定。`op12_model` 入力を追加。KazeSU では外部 SUSFS を無効化。KazeSU のときは、本家の `trigger-release` の代わりに `kazesu-release` ジョブを動かす。`op_model` に `OP12-A16`（A16 の `OP12` だけ）を追加 |
+| `.github/workflows/build-kernel-release.yml` | 既定を KazeSU の `main` に変更。KazeSU の ref を解決。ビルド対象を OP12 に限定。`op12_model` 入力を追加。KazeSU では外部 SUSFS と usbadb_gate（KernelSU-Next 専用のパッチ）を無効化。KazeSU のときは、本家の `trigger-release` の代わりに `kazesu-release` ジョブを動かす。`op_model` に `OP12-A16`（A16 の `OP12` だけ）を追加 |
 | `.github/workflows/op12-auto-build.yml`（新規） | 本家の自動取り込みと、更新があったときの自動ビルド（下の「自動取り込みと自動ビルド」） |
 | `.github/workflows/oplus-kernel-monitor.yml` | Issue 通知のステップが失敗しても、状態の保存まで進むようにした（`continue-on-error`） |
 | `README.md` | この節を先頭に追加 |

@@ -215,7 +215,8 @@ jobs:
           rm ksu_temp.json
 
           # KazeSU ships its own SUSFS as an LKM; the external susfs4ksu patches target KernelSU/KSUN, so never apply them.
-          merged_matrix=$(echo "$merged_matrix" | jq 'map(if .ksu_type == "KAZESU" then .susfs = false else . end)')
+          # usbadb_gate patches KernelSU-Next's ksud_integration.c, which KazeSU doesn't have.
+          merged_matrix=$(echo "$merged_matrix" | jq 'map(if .ksu_type == "KAZESU" then .susfs = false | .usbadb_gate = false else . end)')
           final_count=$(echo "$merged_matrix" | jq 'length')
           
           echo "✅ Found $final_count device(s) to build"
