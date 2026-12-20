@@ -10,7 +10,67 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # WildKernels main -> main (fast-forward only) -> kazesu (merge). Same as the README sync steps.
+  sync-upstream:
+    runs-on: ubuntu-24.04
+    environment: sync # SYNC_TOKEN is an environment secret limited to kazesu, so other workflows/branches can't read it
+    permissions:
+      contents: read # pushes use SYNC_TOKEN: GITHUB_TOKEN cannot push changes under .github/workflows
+    steps:
+      - name: 🔑 Require SYNC_TOKEN
+        env:
+          SYNC_TOKEN: ${{ secrets.SYNC_TOKEN }}
+        run: |
+          if [ -z "$SYNC_TOKEN" ]; then
+            echo "::error::Secret SYNC_TOKEN is not set in environment 'sync' (fine-grained PAT for this repo: Contents + Workflows read/write)."
+            exit 1
+          fi
+
+      - name: 📥 Checkout kazesu
+        uses: actions/checkout@v6
+        with:
+          ref: kazesu
+          path: repo
+          fetch-depth: 0
+          filter: blob:none
+          token: ${{ secrets.SYNC_TOKEN }}
+
+      - name: 🔄 Sync WildKernels main into main and kazesu
+        working-directory: repo
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git fetch https://github.com/WildKernels/OnePlus_KernelSU_SUSFS.git main
+          up=$(git rev-parse FETCH_HEAD)
+          main=$(git rev-parse origin/main)
+
+          if ! git merge-base --is-ancestor "$main" "$up"; then
+            echo "::error::main (${main:0:12}) has commits that are not in WildKernels main; fast-forward is impossible. Reset main to an upstream commit."
+            exit 1
+          fi
+          if [ "$main" != "$up" ]; then
+            git push origin "$up:refs/heads/main"
+            echo "⏩ main: \`${main:0:12}\` → \`${up:0:12}\`" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+          if git merge-base --is-ancestor "$up" HEAD; then
+            echo "✅ kazesu already contains WildKernels main \`${up:0:12}\`" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if ! git merge --no-edit -m "Merge WildKernels main ${up:0:12} into kazesu" "$up"; then
+            git diff --name-only --diff-filter=U | sed 's/^/::error::conflict: /'
+            git merge --abort
+            echo "::error::Merging WildKernels main into kazesu conflicted. Merge it by hand (see README)."
+            exit 1
+          fi
+          git push origin HEAD:kazesu
+          echo "🔀 kazesu: merged WildKernels main \`${up:0:12}\`" >> "$GITHUB_STEP_SUMMARY"
+          git log --oneline "HEAD^1..$up" >> "$GITHUB_STEP_SUMMARY"
+
   check-and-build:
+    needs: sync-upstream
+    if: ${{ !cancelled() }} # a failed sync still lets OnePlusOSS / KazeSU updates build from the current kazesu
     runs-on: ubuntu-24.04
     permissions:
       contents: write # push op12_a16_state.json to status-page
@@ -21,6 +81,14 @@ jobs:
       OSS_BRANCH: oneplus/sm8650_b_16.0.0_oneplus12
       STATE_FILE: op12_a16_state.json
     steps:
+      - name: 📥 Checkout kazesu
+        uses: actions/checkout@v6
+        with:
+          ref: kazesu
+          path: repo
+          fetch-depth: 0
+          filter: blob:none
+
       - name: 📥 Checkout status-page
         uses: actions/checkout@v6
         with:
@@ -28,24 +96,31 @@ jobs:
           path: status
           fetch-depth: 0 # full history so a rejected push can be rebased
 
-      - name: 🔍 Compare OnePlusOSS HEADs and trigger build
+      - name: 🔍 Compare sources and trigger build
         run: |
           set -euo pipefail
           common=$(gh api "repos/OnePlusOSS/android_kernel_common_oneplus_sm8650/commits/$OSS_BRANCH" --jq .sha)
           modules=$(gh api "repos/OnePlusOSS/android_kernel_modules_and_devicetree_oneplus_sm8650/commits/$OSS_BRANCH" --jq .sha)
-          new=$(jq -cn --arg b "$OSS_BRANCH" --arg c "$common" --arg m "$modules" '{branch:$b, common:$c, modules:$m}')
+          kazesu_ksu=$(gh api "repos/KazeSU/KazeSU/commits/main" --jq .sha)
+          # Last kazesu commit touching what the OP12 A16 build uses; other devices' configs and docs don't trigger a build.
+          build_src=$(git -C repo log -1 --format=%H HEAD -- \
+            .github/actions .github/workflows/build-kernel-release.yml scripts \
+            configs/a16/OP12.json manifests/a16/oneplus_12_w.xml)
+          new=$(jq -cn --arg b "$OSS_BRANCH" --arg c "$common" --arg m "$modules" --arg k "$kazesu_ksu" --arg s "$build_src" \
+            '{branch:$b, common:$c, modules:$m, kazesu:$k, build_src:$s}')
           old=$(jq -c 'del(.updated_at)' "status/$STATE_FILE" 2>/dev/null || echo '{}')
           echo "old: $old"
           echo "new: $new"
+          summary="common \`${common:0:12}\`, modules \`${modules:0:12}\`, KazeSU \`${kazesu_ksu:0:12}\`, build sources \`${build_src:0:12}\`"
 
           if [ "$old" = "$new" ]; then
-            echo "✅ No change in \`$OSS_BRANCH\` (common \`${common:0:12}\`, modules \`${modules:0:12}\`). Build not triggered." >> "$GITHUB_STEP_SUMMARY"
+            echo "✅ No change ($summary). Build not triggered." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
 
-          gh workflow run build-kernel-release.yml --repo "$REPO" -f op_model=OP12-A16 -f make_release=true
+          gh workflow run build-kernel-release.yml --repo "$REPO" --ref kazesu -f op_model=OP12-A16 -f make_release=true
           echo "🚀 Change detected → build-kernel-release.yml (op_model=OP12-A16, make_release=true) triggered." >> "$GITHUB_STEP_SUMMARY"
-          echo "common \`${common:0:12}\`, modules \`${modules:0:12}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "$summary" >> "$GITHUB_STEP_SUMMARY"
 
           # State is saved once the build is dispatched; a failed build is not retried.
           cd status
