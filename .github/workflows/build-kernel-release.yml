@@ -17,20 +17,24 @@ on:
         required: true
         type: choice
         options:
+          - A14+15+16+17
           - A14+15+16
           - CANARY
+          - A16+17
           - A15+16
           - A14+15
+          - A17
           - A16
           - A15
           - A14
+          - android17-6.18
           - android16-6.12
           - android15-6.6
           - android14-6.1
           - android13-5.15
           - android12-5.10
           - OP12-A16
-        default: A14+15+16
+        default: A14+15+16+17
       ksu_options:
         description: 'Enter KernelSU build json'
         required: true
@@ -90,6 +94,11 @@ on:
         type: string
         default: ''
 
+      android17-6_18_susfs_branch_or_commit:
+        description: 'Enter SusFS Branch or commit hash for android17-6.18'
+        type: string
+        default: ''
+
 jobs:
   set-op-model:
     runs-on: ubuntu-24.04
@@ -103,6 +112,7 @@ jobs:
       susfs_hash_android14_6_1:  ${{ steps.set-matrix.outputs.susfs_hash_android14_6_1 }}
       susfs_hash_android15_6_6:  ${{ steps.set-matrix.outputs.susfs_hash_android15_6_6 }}
       susfs_hash_android16_6_12: ${{ steps.set-matrix.outputs.susfs_hash_android16_6_12 }}
+      susfs_hash_android17_6_18: ${{ steps.set-matrix.outputs.susfs_hash_android17_6_18 }}
       ksu_resolved_hash:    ${{ steps.set-matrix.outputs.ksu_resolved_hash }}
       kernel_patches_resolved_hash: ${{ steps.set-matrix.outputs.kernel_patches_resolved_hash }}
       ksu_options_normalized: ${{ steps.set-matrix.outputs.ksu_options_normalized }}
@@ -113,7 +123,7 @@ jobs:
       OP12_MODEL: ${{ inputs.op12_model }}
     steps:
       - name: 📥 Checkout Code (to access configs/)
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           sparse-checkout: |
             configs/
@@ -185,15 +195,25 @@ jobs:
               jq_filter="."
               ;;
             A14+15+16)
+              jq_filter="map(select(.os_version == \"A14\" or .os_version == \"A15\" or .os_version == \"A16\"))"
+              ;;
+            A14+15+16+17)
+              jq_filter="map(select(.os_version == \"A14\" or .os_version == \"A15\" or .os_version == \"A16\" or .os_version == \"A17\"))"
               ;;
             A15+16)
               jq_filter="map(select(.os_version == \"A15\" or .os_version == \"A16\"))"
+              ;;
+            A16+17)
+              jq_filter="map(select(.os_version == \"A16\" or .os_version == \"A17\"))"
               ;;
             A14+15)
               jq_filter="map(select(.os_version == \"A14\" or .os_version == \"A15\"))"
               ;;
             A16)
               jq_filter="map(select(.os_version == \"A16\"))"
+              ;;
+            A17)
+              jq_filter="map(select(.os_version == \"A17\"))"
               ;;
             A15)
               jq_filter="map(select(.os_version == \"A15\"))"
@@ -208,11 +228,11 @@ jobs:
               # Extract android version and kernel version
               IFS='-' read -r av kv <<< "$input"
               
-              # Build android*-* only for A15 and A16
-              jq_filter="map(select(.os_version == \"A15\" or .os_version == \"A16\")) | map(select(.android_version == \"$av\" and .kernel_version == \"$kv\"))"
+              # Build android*-* only for A15, A16 and A17
+              jq_filter="map(select(.os_version == \"A15\" or .os_version == \"A16\" or .os_version == \"A17\")) | map(select(.android_version == \"$av\" and .kernel_version == \"$kv\"))"
               
               echo "ℹ️  Android-Kernel filter applied: $av-$kv"
-              echo "   Restricted to: A15 and A16 only"
+              echo "   Restricted to: A15, A16 and A17 only"
               ;;
             *)
               echo "::warning::Unknown input '$input'. Using empty filter."
@@ -357,6 +377,7 @@ jobs:
             ["android14-6.1"]="gki-android14-6.1"
             ["android15-6.6"]="gki-android15-6.6"
             ["android16-6.12"]="gki-android16-6.12"
+            ["android17-6.18"]="gki-android17-6.18"
           )
           
           declare -A user_inputs=(
@@ -365,6 +386,7 @@ jobs:
             ["android14-6.1"]="${{ inputs.android14-6_1_susfs_branch_or_commit }}"
             ["android15-6.6"]="${{ inputs.android15-6_6_susfs_branch_or_commit }}"
             ["android16-6.12"]="${{ inputs.android16-6_12_susfs_branch_or_commit }}"
+            ["android17-6.18"]="${{ inputs.android17-6_18_susfs_branch_or_commit }}"
           )
           
           mapfile -t active_keys < <(
@@ -447,6 +469,7 @@ jobs:
           echo "susfs_hash_android14_6_1=${susfs_hashes[android14-6.1]:-unknown}"   >> "$GITHUB_OUTPUT"
           echo "susfs_hash_android15_6_6=${susfs_hashes[android15-6.6]:-unknown}"   >> "$GITHUB_OUTPUT"
           echo "susfs_hash_android16_6_12=${susfs_hashes[android16-6.12]:-unknown}" >> "$GITHUB_OUTPUT"
+          echo "susfs_hash_android17_6_18=${susfs_hashes[android17-6.18]:-unknown}" >> "$GITHUB_OUTPUT"
           
           # SUSFS_VERSION — only when releasing (KazeSU releases are tagged by KazeSU version in kazesu-release)
           if [ "${{ inputs.make_release }}" = "true" ] && [ "$ksu_type" != "KAZESU" ]; then
@@ -483,12 +506,14 @@ jobs:
             --arg a14 "${susfs_hashes[android14-6.1]:-unknown}" \
             --arg a15 "${susfs_hashes[android15-6.6]:-unknown}" \
             --arg a16 "${susfs_hashes[android16-6.12]:-unknown}" \
+            --arg a17 "${susfs_hashes[android17-6.18]:-unknown}" \
             '{
               "android12-5.10": $a12,
               "android13-5.15": $a13,
               "android14-6.1":  $a14,
               "android15-6.6":  $a15,
-              "android16-6.12": $a16
+              "android16-6.12": $a16,
+              "android17-6.18": $a17
             }')
           
           echo "$susfs_hashes_json" > susfs_lookup_temp.json
@@ -578,6 +603,7 @@ jobs:
             ["android14-6.1"]="${{ inputs.android14-6_1_susfs_branch_or_commit }}"
             ["android15-6.6"]="${{ inputs.android15-6_6_susfs_branch_or_commit }}"
             ["android16-6.12"]="${{ inputs.android16-6_12_susfs_branch_or_commit }}"
+            ["android17-6.18"]="${{ inputs.android17-6_18_susfs_branch_or_commit }}"
           )
           
           declare -A step_hashes=(
@@ -586,6 +612,7 @@ jobs:
             ["android14-6.1"]="${{ steps.set-matrix.outputs.susfs_hash_android14_6_1 }}"
             ["android15-6.6"]="${{ steps.set-matrix.outputs.susfs_hash_android15_6_6 }}"
             ["android16-6.12"]="${{ steps.set-matrix.outputs.susfs_hash_android16_6_12 }}"
+            ["android17-6.18"]="${{ steps.set-matrix.outputs.susfs_hash_android17_6_18 }}"
           )
           
           # Iterate only on the GKI versions present in this run
@@ -614,7 +641,7 @@ jobs:
           # Add A restriction note for android-kernel filters
           if [[ "${{ inputs.op_model }}" == android*-*.* ]]; then
             echo "" >> $GITHUB_STEP_SUMMARY
-            echo "> **⚠️ Android-Kernel Filter:** Only A15 and A16 devices will be built for \`${{ inputs.op_model }}\`" >> $GITHUB_STEP_SUMMARY
+            echo "> **⚠️ Android-Kernel Filter:** Only A15, A16 and A17 devices will be built for \`${{ inputs.op_model }}\`" >> $GITHUB_STEP_SUMMARY
           fi
 
   mirror_toolchain:
@@ -683,6 +710,7 @@ jobs:
           SUSFS_HASH_ANDROID14_6_1: ${{ needs.set-op-model.outputs.susfs_hash_android14_6_1 }}
           SUSFS_HASH_ANDROID15_6_6: ${{ needs.set-op-model.outputs.susfs_hash_android15_6_6 }}
           SUSFS_HASH_ANDROID16_6_12: ${{ needs.set-op-model.outputs.susfs_hash_android16_6_12 }}
+          SUSFS_HASH_ANDROID17_6_18: ${{ needs.set-op-model.outputs.susfs_hash_android17_6_18 }}
           KSU_OPTIONS_NORMALIZED: ${{ needs.set-op-model.outputs.ksu_options_normalized }}
         run: |
           set -euo pipefail
@@ -727,6 +755,7 @@ jobs:
             ["android14-6.1"]="$SUSFS_HASH_ANDROID14_6_1"
             ["android15-6.6"]="$SUSFS_HASH_ANDROID15_6_6"
             ["android16-6.12"]="$SUSFS_HASH_ANDROID16_6_12"
+            ["android17-6.18"]="$SUSFS_HASH_ANDROID17_6_18"
           )
           IFS=',' read -ra active_keys <<< "$ACTIVE_GKI_KEYS"
           for key in "${active_keys[@]:-}"; do
@@ -839,6 +868,17 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
+      - name: Upload SUSFS android17-6.18 snapshot
+        if: ${{ contains(needs.set-op-model.outputs.active_gki_keys, 'android17-6.18') }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: susfs-android17-6.18-${{ needs.set-op-model.outputs.susfs_hash_android17_6_18 }}.tar.gz
+          path: artifacts/susfs-android17-6.18-${{ needs.set-op-model.outputs.susfs_hash_android17_6_18 }}.tar.gz
+          archive: false
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
+
       - name: Upload KernelSU-Next setup.sh snapshot
         uses: actions/upload-artifact@v7
         with:
@@ -910,7 +950,7 @@ jobs:
       ksu_ver: ${{ steps.build-stat.outputs.ksu_version }}
     steps:
       - name: 📥 Checkout Code
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           fetch-depth: 1
 
@@ -1055,15 +1095,16 @@ jobs:
               "CCACHE_BASEDIR=${GITHUB_WORKSPACE}"
               "CCACHE_NOHASHDIR=true"
               "CCACHE_IGNOREOPTIONS=--sysroot*"
-              "CCACHE_COMPRESSION=true"
-              "CCACHE_COMPRESSION_LEVEL=3"
+              # ECS fork env names per its manual: CCACHE_COMPRESSLEVEL / CCACHE_FILECLONE
+              "CCACHE_COMPRESS=true"
+              "CCACHE_COMPRESSLEVEL=3"
               "CCACHE_DIRECT=true"
-              "CCACHE_FILE_CLONE=true"
-              "CCACHE_INODE_CACHE=true"
+              "CCACHE_FILECLONE=true"
+              "CCACHE_INODECACHE=true"
               "CCACHE_IS_KERNEL_COMPILING=true"
               "CCACHE_UMASK=002"
               "CCACHE_LOGFILE=${CCACHE_LOG}"
-              "CCACHE_SLOPPINESS=file_macro,time_macros,include_file_mtime,include_file_ctime,pch_defines,system_headers,locale"
+              "CCACHE_SLOPPINESS=time_macros,include_file_mtime,include_file_ctime,pch_defines,system_headers,locale"
             )
             
             for setting in "${SETTINGS[@]}"; do
@@ -1071,7 +1112,12 @@ jobs:
               echo "$setting" >> "$GITHUB_ENV"
             done
             
-            if ccache --help 2>&1 | grep -q 'depend_mode'; then
+            # Gate on --print-config, not --help: the custom ccache binary
+            # (master.8afa91b9) does not list depend_mode in --help, so the
+            # old check never enabled depend mode. Without it, direct-mode
+            # manifests (which pin source mtimes) miss on every fresh-tree
+            # build and ccache falls back to a preprocessor pass per file.
+            if ccache -p 2>/dev/null | grep -q 'depend_mode'; then
               export CCACHE_DEPEND=true
               echo "CCACHE_DEPEND=true" >> "$GITHUB_ENV"
             fi
@@ -1339,7 +1385,7 @@ jobs:
       RELEASE_NAME: '*TEST BUILD* OnePlus Kernels With KernelSU Next & SUSFS ${{ needs.set-op-model.outputs.susfs_base_version }} *TEST BUILD*'
     steps:
       - name: 📥 Checkout code
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -1474,7 +1520,7 @@ jobs:
             feature_flags=$(jq -r --arg MODEL "$model" --arg ORIG_MODEL "$possible_orig_model" --arg OS "$os_ver" '
               ([ .[] | select(.model == $ORIG_MODEL and .os_version == $OS) ][0]) //
               ([ .[] | select(.model == $MODEL      and .os_version == $OS) ][0]) |
-              "\(.hmbird // false)\t\(.susfs // false)\t\(.bbr // false)\t\(.bbr3 // false)\t\(.bbg // false)\t\(.ttl // false)\t\(.ip_set // false)\t\(.unicode // false)\t\(.ds // false)\t\(.ntsync // false)\t\(.sdp900ma // false)\t\(.usbadb_gate // false)"
+              "\(.hmbird // false)\t\(.susfs // false)\t\(.bbr // false)\t\(.bbr3 // false)\t\(.bbg // false)\t\(.ttl // false)\t\(.ip_set // false)\t\(.unicode // false)\t\(.ds // false)\t\(.ntsync // false)\t\(.sdp900ma // false)\t\(.plc // false)\t\(.usbadb_gate // false)\t\(.adios // false)"
             ' <<< "$JSON_BUILD_DATA")
             
             features=()
@@ -1483,7 +1529,7 @@ jobs:
               echo "Warning: No JSON entry found for model: $model" >&2
               features_str="N/A"
             else
-              IFS=$'\t' read -r hmbird susfs bbr bbr3 bbg ttl ip_set unicode ds ntsync sdp900ma usbadb_gate <<< "$feature_flags"
+              IFS=$'\t' read -r hmbird susfs bbr bbr3 bbg ttl ip_set unicode ds ntsync sdp900ma plc usbadb_gate adios <<< "$feature_flags"
               
               # Build features string based on boolean values
               [[ "$hmbird" == "true" ]] && features+=("🐦 HMBIRD")
@@ -1497,7 +1543,9 @@ jobs:
               [[ "$ds" == "true" ]] && features+=("💻 Droidspaces")
               [[ "$ntsync" == "true" ]] && features+=("🔃 NTSync")
               [[ "$sdp900ma" == "true" ]] && features+=("🔌 Faster SDP Charging")
+              [[ "$plc" == "true" ]] && features+=("🔌 Oplus PLC Support")
               [[ "$usbadb_gate" == "true" ]] && features+=("♆♆ USB-ADB Gate")
+              [[ "$adios" == "true" ]] && features+=("🧭 ADIOS I/O Scheduler")
               
               total=${#features[@]}
               if [ $total -eq 0 ]; then
@@ -1658,6 +1706,7 @@ jobs:
           - **Droidspaces** - Support Portable Linux containers to run full Linux environments.
           - **NTSync** - Provide high-performance, low-latency synchronization primitives compatible with the Windows NT kernel API
           - **Faster SDP charging** - Allow 900mA instead of 500mA for (SDP) USB data ports. (Host data port must support 900ma[USB 3.0 ports])
+          - **Oplus PLC (Bypass Charging) Support** - Enables plc_support dt only. Requires the [oplus_bypass_charging module](https://github.com/fatalcoder524/oplus_bypass_charging/releases/) for the settings options to control it. [5.10/5.15 kernels only]
           
           ---
           
@@ -1729,6 +1778,7 @@ jobs:
           - Droidspaces Support
           - NTSync Support
           - Allow 900mA instead of 500mA for (SDP) USB data ports.
+          - Oplus PLC (Bypass Charging) Support ([oplus_bypass_charging](https://github.com/fatalcoder524/oplus_bypass_charging/releases/) required)
           - USB-ADB Gating
           
           ### Previous Releases

@@ -2,7 +2,7 @@
 #
 # Workflow: edit this file, then run:  python3 scripts/generate_devices.py
 # Generated outputs (committed; CI reads these exactly as before):
-#   configs/{a14,a15,a16}/*.json
+#   configs/{a14,a15,a16,a17}/*.json
 #
 # Manifests are NOT generated. Edit manifests/*.xml directly as before;
 # each device entry's `manifest:` field is just the filename to reference.
@@ -37,7 +37,9 @@ defaults:
   unicode: true
   ntsync: true
   sdp900ma: true
+  plc: false
   usbadb_gate: true
+  adios: true
   uname: OP-WILD
   blacklist_profile: common
 kmi_defaults:
@@ -58,6 +60,14 @@ kmi_defaults:
     rust_build: true
     disk_cleanup: true
     bbr3: false
+  android17-6.18:
+    lto: none
+    c_compiler: kernel_platform/prebuilts/clang/host/linux-x86/clang-r584948c/bin
+    rust_compiler: kernel_platform/prebuilts/rust/linux-x86/1.91.1.p2/bin
+    rust_build: true
+    disk_cleanup: true
+    susfs: false
+    bbr3: false
 branch_defaults:
   wild/mt6895:
     blacklist_profile: dimensity8000-9000
@@ -66,13 +76,13 @@ branch_defaults:
   wild/sm8735:
     zyc_compiler: ''
   wild/sm8845:
-    blacklist_profile: canoe
+    blacklist_profile: canoe-hawi
   wild/sm8850:
-    blacklist_profile: canoe
+    blacklist_profile: canoe-hawi
 blacklist_profiles:
   common: kernelsu,oplus_security_guard,oplus_qr_scan,oplus_score,oplus_vip_task,oplus_dns_cache,oplus_network_linkpower_module,oplus_data_module,oplus_secure_harden,oplus_security_keventupload,oplus_secure_guard_new,oplus_secure_guard,coresight_tpda,coresight_tgu,coresight_trace_noc,coresight_cti,coresight_qmi,coresight_dummy,coresight_remote_etm,coresight_tpdm,coresight_uetm,coresight_stm,coresight_tmc_sec,f_fs_ipc_log,qcom_iommu_debug,qti_battery_debug,rdbg,stm_heartbeat,stm_p_ost,stm_core,stm_ftrace,stm_console,spmi_pmic_arb_debug
   dimensity8000-9000: kernelsu,oplus_qr_scan,oplus_score,oplus_vip_task,oplus_dns_cache,oplus_network_linkpower_module,oplus_data_module,oplus_secure_guard_new,oplus_secure_guard,coresight_tpda,coresight_tgu,coresight_trace_noc,coresight_cti,coresight_qmi,coresight_dummy,coresight_remote_etm,coresight_tpdm,coresight_uetm,coresight_stm,coresight_tmc_sec,f_fs_ipc_log,qcom_iommu_debug,qti_battery_debug,rdbg,stm_heartbeat,stm_p_ost,stm_core,stm_ftrace,stm_console,spmi_pmic_arb_debug
-  canoe: kernelsu,oplus_security_guard,oplus_qr_scan,oplus_score,oplus_vip_task,oplus_dns_cache,oplus_network_linkpower_module,oplus_data_module,oplus_secure_harden,oplus_security_keventupload,oplus_secure_guard_new,oplus_secure_guard,coresight_tpda,coresight_tgu,coresight_trace_noc,coresight_cti,coresight_qmi,coresight_dummy,coresight_remote_etm,coresight_tpdm,coresight_uetm,coresight_stm,coresight_tmc_sec,f_fs_ipc_log,qti_battery_debug,rdbg,stm_heartbeat,stm_p_ost,stm_core,stm_ftrace,stm_console,spmi_pmic_arb_debug
+  canoe-hawi: kernelsu,oplus_security_guard,oplus_qr_scan,oplus_score,oplus_vip_task,oplus_dns_cache,oplus_network_linkpower_module,oplus_data_module,oplus_secure_harden,oplus_security_keventupload,oplus_secure_guard_new,oplus_secure_guard,coresight_tpda,coresight_tgu,coresight_trace_noc,coresight_cti,coresight_qmi,coresight_dummy,coresight_remote_etm,coresight_tpdm,coresight_uetm,coresight_stm,coresight_tmc_sec,f_fs_ipc_log,qti_battery_debug,rdbg,stm_heartbeat,stm_p_ost,stm_core,stm_ftrace,stm_console,spmi_pmic_arb_debug
 devices:
 - model: OP-ACE
   soc: dimensity8000
@@ -98,6 +108,7 @@ devices:
   os_version: A14
   overrides:
     disk_cleanup: true
+    adios: false
 - model: OP-ACE-RACE
   soc: dimensity8000
   branch: wild/mt6895
@@ -137,6 +148,7 @@ devices:
   os_version: A14
   overrides:
     disk_cleanup: true
+    adios: false
 - model: OP10pro
   soc: waipio
   branch: wild/sm8450
@@ -181,6 +193,7 @@ devices:
   os_version: A14
   overrides:
     disk_cleanup: true
+    adios: false
 - model: OP-ACE
   soc: dimensity8000
   branch: wild/mt6895
@@ -195,6 +208,8 @@ devices:
   android_version: android12
   kernel_version: '5.10'
   os_version: A15
+  overrides:
+    plc: true
 - model: OP-ACE-2-5.10.209
   soc: waipio
   branch: wild/sm8475
@@ -202,6 +217,8 @@ devices:
   android_version: android12
   kernel_version: '5.10'
   os_version: A15
+  overrides:
+    plc: true
 - model: OP-ACE-2-PRO
   soc: kalama
   branch: wild/sm8550
@@ -209,6 +226,8 @@ devices:
   android_version: android13
   kernel_version: '5.15'
   os_version: A15
+  overrides:
+    plc: true
 - model: OP-ACE-2-PRO-5.15.149
   soc: kalama
   branch: wild/sm8550
@@ -216,6 +235,8 @@ devices:
   android_version: android13
   kernel_version: '5.15'
   os_version: A15
+  overrides:
+    plc: true
 - model: OP-ACE-2V
   soc: dimensity9000
   branch: wild/mt6983
@@ -260,6 +281,8 @@ devices:
   android_version: android14
   kernel_version: '6.1'
   os_version: A15
+  overrides:
+    adios: false
 - model: OP-ACE-3V
   soc: pineapple
   branch: wild/sm7675
@@ -274,6 +297,8 @@ devices:
   android_version: android14
   kernel_version: '6.1'
   os_version: A15
+  overrides:
+    adios: false
 - model: OP-ACE-5
   soc: pineapple
   branch: wild/sm8650
@@ -288,6 +313,8 @@ devices:
   android_version: android14
   kernel_version: '6.1'
   os_version: A15
+  overrides:
+    adios: false
 - model: OP-ACE-5-PRO
   soc: sun
   branch: wild/sm8750
@@ -388,6 +415,8 @@ devices:
   android_version: android14
   kernel_version: '6.1'
   os_version: A15
+  overrides:
+    adios: false
 - model: OP-NORD-4-CE
   soc: crow
   branch: wild/sm7550
@@ -430,6 +459,8 @@ devices:
   android_version: android14
   kernel_version: '6.1'
   os_version: A15
+  overrides:
+    adios: false
 - model: OP-NORD-N30-SE
   soc: dimensity700
   branch: wild/mt6833
@@ -447,6 +478,8 @@ devices:
   android_version: android13
   kernel_version: '5.15'
   os_version: A15
+  overrides:
+    plc: true
 - model: OP-OPEN-5.15.149
   soc: kalama
   branch: wild/sm8550
@@ -454,6 +487,8 @@ devices:
   android_version: android13
   kernel_version: '5.15'
   os_version: A15
+  overrides:
+    plc: true
 - model: OP-PAD-2-PRO
   soc: sun
   branch: wild/sm8750
@@ -482,6 +517,8 @@ devices:
   android_version: android14
   kernel_version: '6.1'
   os_version: A15
+  overrides:
+    adios: false
 - model: OP-PAD-3-MT6897
   soc: dimensity_83xx
   branch: wild/mt6897
@@ -496,6 +533,8 @@ devices:
   android_version: android14
   kernel_version: '6.1'
   os_version: A15
+  overrides:
+    adios: false
 - model: OP-PAD-3-SM8750
   soc: sun
   branch: wild/sm8750
@@ -547,6 +586,8 @@ devices:
   android_version: android14
   kernel_version: '6.1'
   os_version: A15
+  overrides:
+    adios: false
 - model: OP10pro
   soc: waipio
   branch: wild/sm8450
@@ -554,6 +595,8 @@ devices:
   android_version: android12
   kernel_version: '5.10'
   os_version: A15
+  overrides:
+    plc: true
 - model: OP10pro-5.10.209
   soc: waipio
   branch: wild/sm8450
@@ -575,6 +618,8 @@ devices:
   android_version: android12
   kernel_version: '5.10'
   os_version: A15
+  overrides:
+    plc: true
 - model: OP10t-5.10.209
   soc: waipio
   branch: wild/sm8475
@@ -589,6 +634,8 @@ devices:
   android_version: android12
   kernel_version: '5.10'
   os_version: A15
+  overrides:
+    plc: true
 - model: OP11
   soc: kalama
   branch: wild/sm8550
@@ -596,6 +643,8 @@ devices:
   android_version: android13
   kernel_version: '5.15'
   os_version: A15
+  overrides:
+    plc: true
 - model: OP11-5.15.149
   soc: kalama
   branch: wild/sm8550
@@ -603,6 +652,8 @@ devices:
   android_version: android13
   kernel_version: '5.15'
   os_version: A15
+  overrides:
+    plc: true
 - model: OP11r
   soc: waipio
   branch: wild/sm8475
@@ -610,6 +661,8 @@ devices:
   android_version: android12
   kernel_version: '5.10'
   os_version: A15
+  overrides:
+    plc: true
 - model: OP11r-5.10.209
   soc: waipio
   branch: wild/sm8475
@@ -617,6 +670,8 @@ devices:
   android_version: android12
   kernel_version: '5.10'
   os_version: A15
+  overrides:
+    plc: true
 - model: OP12
   soc: pineapple
   branch: wild/sm8650
@@ -631,6 +686,8 @@ devices:
   android_version: android14
   kernel_version: '6.1'
   os_version: A15
+  overrides:
+    adios: false
 - model: OP12r
   soc: kalama
   branch: wild/sm8550
@@ -708,6 +765,8 @@ devices:
   android_version: android14
   kernel_version: '6.1'
   os_version: A15
+  overrides:
+    adios: false
 - model: OP-ACE-2
   soc: waipio
   branch: wild/sm8475
@@ -715,6 +774,8 @@ devices:
   android_version: android12
   kernel_version: '5.10'
   os_version: A16
+  overrides:
+    plc: true
 - model: OP-ACE-2-PRO
   soc: kalama
   branch: wild/sm8550
@@ -722,6 +783,8 @@ devices:
   android_version: android13
   kernel_version: '5.15'
   os_version: A16
+  overrides:
+    plc: true
 - model: OP-ACE-2V
   soc: dimensity9000
   branch: wild/mt6983
@@ -993,6 +1056,8 @@ devices:
   android_version: android13
   kernel_version: '5.15'
   os_version: A16
+  overrides:
+    plc: true
 - model: OP-OPEN-5.15.167
   soc: kalama
   branch: wild/sm8550
@@ -1000,6 +1065,8 @@ devices:
   android_version: android13
   kernel_version: '5.15'
   os_version: A16
+  overrides:
+    plc: true
 - model: OP-PAD-2-MT6991
   soc: dimensity9400
   branch: wild/mt6991
@@ -1145,6 +1212,8 @@ devices:
   android_version: android12
   kernel_version: '5.10'
   os_version: A16
+  overrides:
+    plc: true
 - model: OP11
   soc: kalama
   branch: wild/sm8550
@@ -1152,6 +1221,8 @@ devices:
   android_version: android13
   kernel_version: '5.15'
   os_version: A16
+  overrides:
+    plc: true
 - model: OP11-5.15.167
   soc: kalama
   branch: wild/sm8550
@@ -1159,6 +1230,8 @@ devices:
   android_version: android13
   kernel_version: '5.15'
   os_version: A16
+  overrides:
+    plc: true
 - model: OP11-5.15.180
   soc: kalama
   branch: wild/sm8550
@@ -1166,6 +1239,8 @@ devices:
   android_version: android13
   kernel_version: '5.15'
   os_version: A16
+  overrides:
+    plc: true
 - model: OP11r
   soc: waipio
   branch: wild/sm8475
@@ -1173,6 +1248,8 @@ devices:
   android_version: android12
   kernel_version: '5.10'
   os_version: A16
+  overrides:
+    plc: true
 - model: OP12
   soc: pineapple
   branch: wild/sm8650
@@ -1299,3 +1376,11 @@ devices:
   android_version: android16
   kernel_version: '6.12'
   os_version: A16
+- model: OP16
+  soc: hawi
+  branch: wild/sm8975
+  manifest: oneplus_16_x.xml
+  android_version: android17
+  kernel_version: '6.18'
+  os_version: A17
+  blacklist_profile: canoe-hawi

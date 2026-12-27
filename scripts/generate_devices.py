@@ -59,7 +59,9 @@ SCHEMA = {
     "unicode": {"type": "bool"},
     "ntsync": {"type": "bool"},
     "sdp900ma": {"type": "bool"},
+    "plc": {"type": "bool"},
     "usbadb_gate": {"type": "bool"},
+    "adios": {"type": "bool"},
     "blacklist_modules": {"type": "blacklist"},
     "uname": {},
 }
@@ -74,7 +76,7 @@ HEADER = """\
 #
 # Workflow: edit this file, then run:  python3 scripts/generate_devices.py
 # Generated outputs (committed; CI reads these exactly as before):
-#   configs/{a14,a15,a16}/*.json
+#   configs/{a14,a15,a16,a17}/*.json
 #
 # Manifests are NOT generated. Edit manifests/*.xml directly as before;
 # each device entry's `manifest:` field is just the filename to reference.

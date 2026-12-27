@@ -244,7 +244,9 @@ Flashing this kernel will not void your warranty, but there is always a risk of 
 - 🖥️ **Droidspaces Support**: Support Portable Linux containers to run full Linux environments
 - 🔃 **NTSync**: Provide high-performance, low-latency synchronization primitives compatible with the Windows NT kernel API
 - 🔌 **Faster SDP charging**: Allow 900mA instead of 500mA for (SDP) USB data ports. (Host data port must support 900ma[USB 3.0 ports])
+- 🔌 **Oplus PLC (Bypass Charging) Support**: Enables plc_support dt only. Requires the [oplus_bypass_charging module](https://github.com/fatalcoder524/oplus_bypass_charging/releases/) for the settings options to control it. [5.10/5.15 kernels only]
 - ♆♆ **USB-ADB Gating**: Control adb state based on USB connection state
+- 🧭 **ADIOS I/O Scheduler**: Adaptive I/O scheduler for lower latency under storage load (default elevator; not available on 6.1.57/6.1.75 kernels)
 
 ---
 
@@ -275,6 +277,7 @@ You can also find Installation instructions in the release notes.
 | **Sultan Kernels** | kerneltoast | [![GitHub](https://img.shields.io/badge/GitHub-kerneltoast-blue?style=flat-square&logo=github)](https://github.com/kerneltoast) |
 | **Baseband Guard** | vc-teahouse | [![GitHub](https://img.shields.io/badge/GitHub-vc--teahouse-blue?style=flat-square&logo=github)](https://github.com/vc-teahouse/Baseband-guard.git) |
 | **Droidspaces** | ravindu644 | [![GitHub](https://img.shields.io/badge/GitHub-ravindu644-blue?style=flat-square&logo=github)](https://github.com/ravindu644/Droidspaces-OSS.git) |
+| **ADIOS** | firelzrd | [![GitHub](https://img.shields.io/badge/GitHub-firelzrd-blue?style=flat-square&logo=github)](https://github.com/firelzrd/adios) |
 
 </div>
 
