@@ -125,7 +125,7 @@ runs:
         echo "ACTION_REF=$ACTION_REF_VAL" >> $GITHUB_ENV
 
     - name: 📥 Checkout Code
-      uses: actions/checkout@v6
+      uses: actions/checkout@v7
       with:
         repository: ${{ env.ACTION_REPO }}
         ref: ${{ env.ACTION_REF }}
@@ -638,6 +638,11 @@ runs:
         
         CLANG_VERSION="$("$CLANG_BIN/clang" --version | head -n1)"
         echo "CLANG_VERSION=$CLANG_VERSION" >> "$GITHUB_ENV"
+        # Hash the full clang version string instead of the compiler binary.
+        # CCACHE_COMPILERCHECK=content hashes the whole clang binary on every
+        # invocation; the toolchain is pinned per cache key, so the version
+        # string is a safe and much cheaper identity.
+        echo "CCACHE_COMPILERCHECK=string:${CLANG_VERSION}" >> "$GITHUB_ENV"
         
         echo "Derive Clang fingerprint"
         
@@ -1382,7 +1387,7 @@ runs:
         }
 
         # 1. Clean any stale reject or backup files
-        find . -name "*.rej" -o -name "*.orig" -delete
+        find . \( -name '*.rej' -o -name '*.orig' \) -delete
 
         # 2. Try applying MAIN_PATCH cleanly
         if can_apply "$MAIN_PATCH"; then
@@ -1439,8 +1444,6 @@ runs:
 
         python3 "$COMPAT_PY" --stage 2 --root "$COMMON_KERNEL_FOLDER" --kmi "$KMI" --sublevel "$SUBLEVEL" --soc "$OP_SOC" --state "$COMPAT_STATE"
 
-        patch -p1 --forward < "$KERNEL_PATCHES_FOLDER/common/hide_adb_jdwp_sockets.patch"
-
         echo "✅ SUSFS patches applied"
         
         echo "Add SUSFS Configuration Settings"
@@ -1456,7 +1459,7 @@ runs:
         "$COMMON_KERNEL_FOLDER/scripts/config" --file "$COMMON_KERNEL_FOLDER/arch/arm64/configs/gki_defconfig" -e KSU_SUSFS_AUTO_ADD_TRY_UMOUNT_FOR_BIND_MOUNT
         "$COMMON_KERNEL_FOLDER/scripts/config" --file "$COMMON_KERNEL_FOLDER/arch/arm64/configs/gki_defconfig" -e KSU_SUSFS_SPOOF_UNAME
         "$COMMON_KERNEL_FOLDER/scripts/config" --file "$COMMON_KERNEL_FOLDER/arch/arm64/configs/gki_defconfig" -e KSU_SUSFS_ENABLE_LOG
-        "$COMMON_KERNEL_FOLDER/scripts/config" --file "$COMMON_KERNEL_FOLDER/arch/arm64/configs/gki_defconfig" -e KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS
+        "$COMMON_KERNEL_FOLDER/scripts/config" --file "$COMMON_KERNEL_FOLDER/arch/arm64/configs/gki_defconfig" -d KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS
         "$COMMON_KERNEL_FOLDER/scripts/config" --file "$COMMON_KERNEL_FOLDER/arch/arm64/configs/gki_defconfig" -e KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG
         "$COMMON_KERNEL_FOLDER/scripts/config" --file "$COMMON_KERNEL_FOLDER/arch/arm64/configs/gki_defconfig" -e KSU_SUSFS_OPEN_REDIRECT
         "$COMMON_KERNEL_FOLDER/scripts/config" --file "$COMMON_KERNEL_FOLDER/arch/arm64/configs/gki_defconfig" -e KSU_SUSFS_SUS_MAP
@@ -2317,6 +2320,11 @@ runs:
         # Define modules that MUST NEVER be blacklisted
         RISKY_MODULES=("coresight" "rust_binder" "msm_kgsl" "camera" "oplusboot" "rmnet_wlan" "rmnet_core" "msm_drm" "cnss2" "oplus_chg_v2" "reboot_mode" "rfkill" "bootloader_log")
         
+        # Keep the Adreno dependency chain available with older SM8975 configs too.
+        if [[ ${OP_BRANCH:-} == wild/sm8975 ]]; then
+          RISKY_MODULES+=(coresight_qmi qmi_helpers)
+        fi
+
         declare -a modules=()
         IFS=',' read -ra ADDR <<< "$OP_BLACKLIST_MODULES"
         for mod in "${ADDR[@]}"; do
@@ -2557,6 +2565,8 @@ runs:
           echo ""
         fi
         
+        eval "$(bash "$GITHUB_WORKSPACE/scripts/gkcache.sh" enable "$OUT/.config")"
+        
         BUILD_START=$(date +%s)
         set -o pipefail
         
@@ -2582,6 +2592,13 @@ runs:
         echo "BUILD_START=$BUILD_START" >> "$GITHUB_ENV"
         echo "BUILD_END=$BUILD_END" >> "$GITHUB_ENV"
         echo "BUILD_TIME=$BUILD_TIME" >> "$GITHUB_ENV"
+
+        if [ -s "$RUNNER_TEMP/gk-stats" ]; then
+          echo "genksyms cache: hits $(tr -cd h < "$RUNNER_TEMP/gk-stats" | wc -c), misses $(tr -cd m < "$RUNNER_TEMP/gk-stats" | wc -c), bypass $(tr -cd b < "$RUNNER_TEMP/gk-stats" | wc -c)"
+        fi
+        if [ -s "$OUT/Module.symvers" ]; then
+          echo "CRC fingerprint: $(sha256sum < "$OUT/Module.symvers" | cut -c1-16) (Module.symvers)"
+        fi
         
         IMG="$OUT/arch/arm64/boot/Image"
         if [ ! -f "$IMG" ]; then
@@ -2725,14 +2742,20 @@ runs:
         ccache -c
         
         echo "Perform ccache eviction!"
-        # 0.5 days = 12 Hrs. Delete cache unused in 12 hrs. 12 hrs is considered for safety.
-        # Yes. ccache uses mtime as a store of time due to cross compatibility with different OS.
-        find "$CCACHE_DIR" -type f -mtime +0.5 -delete
-        # Remove empty layout subdirectories
+        # Evict cache entries not used in the last 12h. Restored entries are
+        # touched to 1 day old before the build and ccache refreshes the mtime
+        # on a cache hit, so unused restored entries are removed here. Use the
+        # "s" suffix because older ccache fallbacks do not accept "h".
+        ccache --evict-older-than 43200s
+        # Prune stale gkcache entries (only legs where gkcache was enabled
+        # have this dir): hits touch their entry, so entries untouched for
+        # 30+ days are dead keys from old trees/salts. ccache's own eviction
+        # ignores the nms-gk subdir, hence the explicit prune. Deleting an
+        # entry only ever costs a future miss/recompute, never correctness.
+        if [ -d "$CCACHE_DIR/nms-gk" ]; then
+          find "$CCACHE_DIR/nms-gk" -type f -mtime +30 -delete
+        fi
         find "$CCACHE_DIR" -type d -empty -delete
-
-        cp "${{ env.CCACHE_LOGFILE }}" "$CCACHE_DIR"
-        
         if [ "${{ inputs.debug }}" == "true" ]; then
           if [ -f "${{ env.CCACHE_LOGFILE }}" ]; then
             echo "Rename ccache log"
@@ -2745,22 +2768,18 @@ runs:
           fi
         fi
         
-        STATS="$(ccache -s)"
-        
-        CACHEABLE=$(echo "$STATS" | awk '/Cacheable calls:/ {
-          match($0, /[0-9]+/); 
-          print substr($0, RSTART, RLENGTH)
-        }' | head -n1)
-        
-        HITS=$(echo "$STATS" | awk '/^[[:space:]]*Hits:/ {
-          match($0, /[0-9]+/); 
-          print substr($0, RSTART, RLENGTH)
-        }' | head -n1)
-        
-        DIRECT=$(echo "$STATS" | awk '/Direct:/ {
-          match($0, /[0-9]+/); 
-          print substr($0, RSTART, RLENGTH)
-        }' | head -n1)
+        # Machine-readable counters (tab-separated "key<TAB>value"): the
+        # human -s labels ("Cacheable calls:" etc.) can drift between ccache
+        # versions/forks. Supported by both the ECS fork and apt ccache >= 4.9;
+        # missing counters fall back to 0 below.
+        STATS="$(ccache --print-stats 2>/dev/null || true)"
+        stat_value() { awk -F'\t' -v k="$1" '$1 == k {print $2; exit}' <<<"$STATS"; }
+
+        DIRECT=$(stat_value direct_cache_hit);       DIRECT=${DIRECT:-0}
+        PREPROCESSED=$(stat_value preprocessed_cache_hit); PREPROCESSED=${PREPROCESSED:-0}
+        MISSES=$(stat_value cache_miss);             MISSES=${MISSES:-0}
+        HITS=$((DIRECT + PREPROCESSED))
+        CACHEABLE=$((HITS + MISSES))
         
         if [ "${CACHEABLE:-0}" -gt 0 ]; then
           HIT_RATE=$(awk -v h="${HITS:-0}" -v c="$CACHEABLE" 'BEGIN{printf "%.1f", (h/c)*100}')
@@ -3081,7 +3100,7 @@ runs:
         retention-days: 90
 
     - name: 📥 Checkout Code
-      uses: actions/checkout@v6
+      uses: actions/checkout@v7
       if: always() && steps.build_kernel_step.conclusion == 'success'
       with:
         path: main-source

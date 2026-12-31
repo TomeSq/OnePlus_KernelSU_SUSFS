@@ -150,18 +150,7 @@ jobs:
           
           echo "ksu_options_normalized=$ksu_options_normalized" >> $GITHUB_OUTPUT
           
-          echo "[" > matrix.json
-          mapfile -t all_json_files < <(find configs/ -name "*.json" -print0 | xargs -0 -n1)
-          for i in "${!all_json_files[@]}"; do
-            file="${all_json_files[$i]}"
-            if [ -f "$file" ]; then
-              jq -r '.' "$file" >> matrix.json
-              if [ $((i+1)) -lt ${#all_json_files[@]} ]; then
-                echo "," >> matrix.json
-              fi
-            fi
-          done
-          echo "]" >> matrix.json
+          jq -s '.' configs/*/*.json > matrix.json
           
           jq_filter="."
 
@@ -688,6 +677,65 @@ jobs:
           retention-days: 1
           if-no-files-found: warn
 
+  prepare_ksu_manager:
+    name: Prepare KSU manager APK (download once)
+    needs: set-op-model
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Download KSUN Manager
+        uses: nullptr-t-oss/composite_actions/fetch_ksu_manager@345c7dbc43a7efb9307f2f7193820c02a9a9e85f
+        if: ${{ fromJSON(needs.set-op-model.outputs.ksu_options_normalized)[0].type == 'KSUN' }}
+        with:
+          ksu-type: ksun
+          dist-dir: ./manager-apks
+          simplified-file-name: false
+          commit-hash: ${{ needs.set-op-model.outputs.ksu_resolved_hash }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+        continue-on-error: true
+
+      - name: Download KSU Manager
+        uses: nullptr-t-oss/composite_actions/fetch_ksu_manager@345c7dbc43a7efb9307f2f7193820c02a9a9e85f
+        if: ${{ fromJSON(needs.set-op-model.outputs.ksu_options_normalized)[0].type == 'KSU' }}
+        with:
+          ksu-type: ksu
+          dist-dir: ./manager-apks
+          simplified-file-name: false
+          commit-hash: ${{ needs.set-op-model.outputs.ksu_resolved_hash }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+        continue-on-error: true
+
+      - name: Upload KSUN manager APK
+        uses: actions/upload-artifact@v7
+        if: ${{ fromJSON(needs.set-op-model.outputs.ksu_options_normalized)[0].type == 'KSUN' }}
+        with:
+          path: |
+            ./manager-apks/*.apk
+            !./manager-apks/*spoofed*.apk
+          archive: false
+          retention-days: 90
+          if-no-files-found: ignore
+
+      - name: Upload KSUN spoofed manager APK
+        uses: actions/upload-artifact@v7
+        if: ${{ fromJSON(needs.set-op-model.outputs.ksu_options_normalized)[0].type == 'KSUN' }}
+        with:
+          path: ./manager-apks/*spoofed*.apk
+          archive: false
+          retention-days: 90
+          if-no-files-found: ignore
+
+      - name: Upload KSU manager APK
+        uses: actions/upload-artifact@v7
+        if: ${{ fromJSON(needs.set-op-model.outputs.ksu_options_normalized)[0].type == 'KSU' }}
+        with:
+          path: |
+            ./manager-apks/*.apk
+            !./manager-apks/*_gradle.apk
+          archive: false
+          retention-days: 90
+          if-no-files-found: ignore
+
   prepare_upstream_sources:
     name: Prepare upstream patch sources (download once)
     needs: set-op-model
@@ -913,10 +961,23 @@ jobs:
         run: |
           set -uo pipefail
           mkdir -p artifacts prev-abi
-          PREV_TAG=$(gh release list --limit 5 --json tagName,isDraft --jq '[.[] | select(.isDraft == false)][0].tagName // empty' 2>/dev/null || true)
-          if [ -n "$PREV_TAG" ] && gh release download "$PREV_TAG" --pattern abi-symvers.tar.gz --dir prev-abi >/dev/null 2>&1; then
+          
+          PREV_TAGS=$(gh release list --repo "${{ github.repository }}" --limit 10 --json tagName,isDraft --jq '[.[] | select(.isDraft == false) | .tagName][0:5][]' || true)
+          found=""
+          for tag in $PREV_TAGS; do
+            for attempt in 1 2; do
+              if gh release download "$tag" --repo "${{ github.repository }}" --pattern abi-symvers.tar.gz --dir prev-abi; then
+                found="$tag"
+                break 2
+              fi
+              sleep 3
+            done
+            echo "::warning::Release $tag has no usable abi-symvers.tar.gz (or download failed); trying older release"
+          done
+
+          if [ -n "$found" ]; then
             cp prev-abi/abi-symvers.tar.gz artifacts/abi-prev-symvers.tar.gz
-            echo "::notice::Previous ABI symvers taken from release $PREV_TAG"
+            echo "::notice::Previous ABI symvers taken from release $found"
           else
             echo "::warning::No previous release abi-symvers.tar.gz found; previous-release ABI comparison will be skipped for this run"
             tar -czf artifacts/abi-prev-symvers.tar.gz -C prev-abi .
@@ -1048,7 +1109,8 @@ jobs:
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
             git curl ca-certificates build-essential clang lld flex bison \
             libelf-dev libssl-dev libncurses-dev zlib1g-dev liblz4-tool \
-            libxml2-utils rsync unzip dwarves file python3 ccache jq bc dos2unix kmod libdw-dev elfutils pigz
+            libxml2-utils rsync unzip dwarves file python3 ccache jq bc dos2unix kmod libdw-dev elfutils pigz \
+            aria2 zstd
           
           sudo apt-get clean
           
@@ -1091,7 +1153,6 @@ jobs:
             SETTINGS=(
               "CCACHE_DIR=$CACHE_DIR"
               "CCACHE_MAXSIZE=12G"
-              "CCACHE_COMPILERCHECK=content"
               "CCACHE_BASEDIR=${GITHUB_WORKSPACE}"
               "CCACHE_NOHASHDIR=true"
               "CCACHE_IGNOREOPTIONS=--sysroot*"
@@ -1103,9 +1164,13 @@ jobs:
               "CCACHE_INODECACHE=true"
               "CCACHE_IS_KERNEL_COMPILING=true"
               "CCACHE_UMASK=002"
-              "CCACHE_LOGFILE=${CCACHE_LOG}"
               "CCACHE_SLOPPINESS=time_macros,include_file_mtime,include_file_ctime,pch_defines,system_headers,locale"
             )
+            # CCACHE_LOGFILE is only set for debug builds: it makes ccache
+            # write a per-invocation log (tens of MB for a kernel build).
+            if [ "${{ inputs.debug }}" = "true" ]; then
+              SETTINGS+=("CCACHE_LOGFILE=${CCACHE_LOG}")
+            fi
             
             for setting in "${SETTINGS[@]}"; do
               export "$setting"
@@ -1417,23 +1482,16 @@ jobs:
           merge-multiple: true
           skip-decompress: true
 
-      - name: Download KSUN Manager
-        uses: nullptr-t-oss/composite_actions/fetch_ksu_manager@f3dc3e69c6a9f734ddf800224bb7396af3f3771d
-        if: ${{ fromJSON(needs.set-op-model.outputs.ksu_options_normalized)[0].type  == 'KSUN' }}
-        with:
-          ksu-type: ksun
-          dist-dir: ./downloaded-artifacts
-          commit-hash: ${{ needs.set-op-model.outputs.ksu_resolved_hash }}
-          github-token: ${{ env.GH_TOKEN }}
-
-      - name: Download KSU Manager
-        uses: nullptr-t-oss/composite_actions/fetch_ksu_manager@f3dc3e69c6a9f734ddf800224bb7396af3f3771d
-        if: ${{ fromJSON(needs.set-op-model.outputs.ksu_options_normalized)[0].type  == 'KSU' }}
-        with:
-          ksu-type: ksu
-          dist-dir: ./downloaded-artifacts
-          commit-hash: ${{ needs.set-op-model.outputs.ksu_resolved_hash }}
-          github-token: ${{ env.GH_TOKEN }}
+      # The manager APK arrives with the other artifacts (prepare_ksu_manager
+      # fetches it once per run, for release and non-release runs alike).
+      # Hard-gate releases on its presence, as before: never publish a
+      # release without the matching manager.
+      - name: Verify KSU manager APK downloaded
+        run: |
+          if ! find ./downloaded-artifacts -maxdepth 1 -name '*.apk' -print -quit | grep -q .; then
+            echo "::error::No KSU manager APK in downloaded artifacts (prepare_ksu_manager failed?); refusing to publish a release without the matching manager"
+            exit 1
+          fi
 
       - name: 📝 Generate Device List and Final Release Notes
         id: generate-notes
@@ -1485,6 +1543,7 @@ jobs:
             ["android14-6.1"]="${{ needs.set-op-model.outputs.susfs_hash_android14_6_1 }}"
             ["android15-6.6"]="${{ needs.set-op-model.outputs.susfs_hash_android15_6_6 }}"
             ["android16-6.12"]="${{ needs.set-op-model.outputs.susfs_hash_android16_6_12 }}"
+            ["android17-6.18"]="${{ needs.set-op-model.outputs.susfs_hash_android17_6_18 }}"
           )
           
           # List of GKI versions present in this run
