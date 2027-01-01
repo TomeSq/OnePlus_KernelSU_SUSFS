@@ -183,6 +183,7 @@ runs:
         plc="$OP_PLC"
         usbadb_gate="$OP_USBADB_GATE"
         adios="$OP_ADIOS"
+        usba="$OP_USBA"
         blacklist_modules="$OP_BLACKLIST_MODULES"
         optimize='${{ inputs.optimize_level }}'
         mlgo='${{ inputs.mlgo }}'
@@ -366,6 +367,12 @@ runs:
           errors+=("Input 'adios' cannot be empty")
         elif [[ "$adios" != "true" && "$adios" != "false" ]]; then
           errors+=("Input 'adios' contains invalid characters. Allowed: 'true' or 'false'. Got: '$adios'")
+        fi
+
+        if [[ -z "$usba" ]]; then
+          errors+=("Input 'usba' cannot be empty")
+        elif [[ "$usba" != "true" && "$usba" != "false" ]]; then
+          errors+=("Input 'usba' contains invalid characters. Allowed: 'true' or 'false'. Got: '$usba'")
         fi
         
         case "$optimize" in
@@ -1863,21 +1870,23 @@ runs:
         fi
 
         if [ "${OP_OPT_FORCE_SCHEDUTIL:-true}" = "true" ]; then
-          echo "Patching cpufreq force schedutil (cpufreq_force_schedutil_$KERNEL_VERSION)"
-          GOVERNOR_PATCH=""
-          for candidate in "$KERNEL_PATCHES_FOLDER/common/cpufreq_force_schedutil_$KERNEL_VERSION.patch" "$KERNEL_PATCHES_FOLDER"/common/cpufreq_force_schedutil_"$KERNEL_VERSION"_*.patch; do
-            [ -f "$candidate" ] || continue
-            if patch -p1 --dry-run -s < "$candidate" >/dev/null 2>&1; then
-              GOVERNOR_PATCH="$candidate"
-              break
-            fi
-          done
-          if [ -z "$GOVERNOR_PATCH" ]; then
-            echo "::error::No cpufreq force-schedutil patch applies to $KERNEL_VERSION (drivers/cpufreq/cpufreq.c)"
-            exit 1
+          # Userspace now: inject a KERNEL_SU_RC service into init.rc
+          # instead of hooking store_scaling_governor() in cpufreq.c.
+          # The service starts at sys.boot_completed, waits, sleeps
+          # 15s, then writes schedutil to every cpufreq policy: a
+          # plain write at boot_completed lost to a post-boot
+          # governor writer on-device (governor stayed uag), so the
+          # delayed write lands after boot-time writers. Later
+          # PowerHAL/user governor changes are not fought.
+          # See kernel_patches/common/wild-boot-tweaks/apply.sh.
+          echo "Injecting force-schedutil boot tweaks into init.rc (wild-boot-tweaks:schedutil)"
+          if [ "${{ inputs.ksu_type }}" = "KSU" ]; then
+            KSU_TREE="$KSU_FOLDER"
+          else
+            KSU_TREE="$KSUN_FOLDER"
           fi
-          echo "Applying $GOVERNOR_PATCH"
-          patch -p1 --forward < "$GOVERNOR_PATCH"
+          chmod +x "$KERNEL_PATCHES_FOLDER/common/wild-boot-tweaks/apply.sh"
+          "$KERNEL_PATCHES_FOLDER/common/wild-boot-tweaks/apply.sh" "$KSU_TREE" schedutil
         else
           echo "⏭️ Skipping cpufreq force schedutil (opt.force_schedutil=false)"
         fi
@@ -2109,9 +2118,16 @@ runs:
         cd "$COMMON_KERNEL_FOLDER"
         
         echo "Applying patch to enable SYSVIPC without breaking ABI"
-        case "$OP_BRANCH" in
-          wild/sm8850|wild/sm8845)
-            patch -p1 --forward < "$KERNEL_PATCHES_FOLDER/common/droidspaces/fix_sysvipc_kabi_a16-6.12.patch"
+        # 6.12+ kernels (any SoC) use the union-based sysvipc patch;
+        # older kernels route by branch (free reserve slots differ).
+        if [ "$KERNEL_VER" = "6.12" ] || [ "$KERNEL_VER" = "6.18" ]; then
+          ds_branch=6.12_and_above
+        else
+          ds_branch="$OP_BRANCH"
+        fi
+        case "$ds_branch" in
+          6.12_and_above)
+            patch -p1 --forward < "$KERNEL_PATCHES_FOLDER/common/droidspaces/fix_sysvipc_kabi_6.12_and_above.patch"
             ;;
           wild/sm8550|wild/sm7550)
             patch -p1 --forward < "$KERNEL_PATCHES_FOLDER/common/droidspaces/fix_sysvipc_kabi_1_2_3.patch"
@@ -2231,7 +2247,128 @@ runs:
         "$COMMON_KERNEL_FOLDER/scripts/config" --file "$COMMON_KERNEL_FOLDER/arch/arm64/configs/gki_defconfig" -e MQ_IOSCHED_ADIOS
         "$COMMON_KERNEL_FOLDER/scripts/config" --file "$COMMON_KERNEL_FOLDER/arch/arm64/configs/gki_defconfig" -e MQ_IOSCHED_DEFAULT_ADIOS
 
+        # MQ_IOSCHED_DEFAULT_ADIOS alone does not survive boot: vendor rc
+        # (/vendor/etc/init/hw/init.qti.kernel.rc "on boot") rewrites every
+        # /sys/block/*/queue/scheduler to bfq, and a post-boot writer
+        # re-applies it after boot_completed. Start a KERNEL_SU_RC
+        # service (usbadb_gate-style) that sleeps 15s past
+        # boot_completed, then writes adios to every scheduler.
+        # See kernel_patches/common/wild-boot-tweaks/apply.sh.
+        if [ "${{ inputs.ksu_type }}" = "KSU" ]; then
+          KSU_TREE="$KSU_FOLDER"
+        else
+          KSU_TREE="$KSUN_FOLDER"
+        fi
+        chmod +x "$KERNEL_PATCHES_FOLDER/common/wild-boot-tweaks/apply.sh"
+        "$KERNEL_PATCHES_FOLDER/common/wild-boot-tweaks/apply.sh" "$KSU_TREE" adios
+
         echo "✅ ADIOS I/O Scheduler applied"
+        echo "::endgroup::"
+
+    - name: Add USB Arsenal kernel patches
+      if: ${{ env.OP_USBA == 'true' }}
+      shell: bash
+      run: |
+        set -euo pipefail
+        echo "::group::Add USB Arsenal kernel patches"
+        cd "$COMMON_KERNEL_FOLDER"
+
+        # Vendored upstream sets live in kernel_patches/common/usb-arsenal
+        # (see SOURCE.md there for provenance + version mapping). Upstream
+        # ships no 6.18 set: 6.18 takes the 6.12 set. Variant subdirs
+        # (e.g. 5.15/sm8550, 6.1/samsung) excluded, top level only.
+        case "$KERNEL_VER" in
+          "5.10") PATCH_DIR="5.10" ;;
+          "5.15") PATCH_DIR="5.15" ;;
+          "6.1") PATCH_DIR="6.1" ;;
+          "6.6") PATCH_DIR="6.6" ;;
+          "6.12"|"6.18") PATCH_DIR="6.12" ;;
+          *)
+            echo "::error::USB Arsenal not configured for kernel $KERNEL_VER (supported: 5.10, 5.15, 6.1, 6.6, 6.12, 6.18)"
+            exit 1
+            ;;
+        esac
+        USBA_FOLDER="$KERNEL_PATCHES_FOLDER/common/usb-arsenal"
+        SRC="$USBA_FOLDER/$PATCH_DIR"
+        if [ ! -d "$SRC" ]; then
+          echo "::error::USB Arsenal patches not found: $SRC"
+          exit 1
+        fi
+        echo "USB-Arsenal: kernel $KERNEL_VER -> common/usb-arsenal/$PATCH_DIR"
+
+        # Legacy f_hid layout (predates the cdev_device_add refactor):
+        # upstream 0006 has no target there, use the compat patch instead
+        # (from the sister GKI repo, vendored under fixups/).
+        LEGACY_PATCH=""
+        if [ "$KERNEL_VER" = "5.15" ] \
+           && [ -f drivers/usb/gadget/function/f_hid.c ] \
+           && ! grep -q 'cdev_device_add' drivers/usb/gadget/function/f_hid.c; then
+          LEGACY_PATCH="$USBA_FOLDER/fixups/android13-5.15-legacy/0006-usb-gadget-f_hid-don-t-call-cdev_init-while-cdev-in-.patch"
+          echo "USB-Arsenal: legacy f_hid layout detected - using compatibility 0006"
+        fi
+
+        CHECK="$USBA_FOLDER/usb_arsenal_already_present.py"
+        APPLIED=0
+        SKIPPED=0
+        FAILED=()
+        mapfile -t PATCHES < <(find "$SRC" -maxdepth 1 -name '*.patch' | sort)
+        if [ "${#PATCHES[@]}" -eq 0 ]; then
+          echo "::error::no USB Arsenal patches under $SRC"
+          exit 1
+        fi
+        for p in "${PATCHES[@]}"; do
+          name="$(basename "$p")"
+          use="$p"
+          if [ -n "$LEGACY_PATCH" ] && [ "$name" = "$(basename "$LEGACY_PATCH")" ]; then
+            use="$LEGACY_PATCH"
+            echo "  using compatibility patch: $name"
+          fi
+          if patch -p1 --forward --dry-run -f < "$use" >/dev/null 2>&1; then
+            patch -p1 --forward -f < "$use" >/dev/null
+            APPLIED=$((APPLIED + 1))
+            echo "  applied: $name"
+          elif python3 "$CHECK" "$use" >/dev/null 2>&1; then
+            SKIPPED=$((SKIPPED + 1))
+            echo "  skipped (already in this tree): $name"
+          else
+            # Partial apply: take the hunks that fit, discard rejects, then
+            # accept only if the patch is now effectively present.
+            patch -p1 --forward -f -r /dev/null < "$use" >/dev/null 2>&1 || true
+            if python3 "$CHECK" "$use" >/dev/null 2>&1; then
+              APPLIED=$((APPLIED + 1))
+              echo "  partially applied: $name"
+            else
+              FAILED+=("$name")
+              echo "  NOT APPLIED: $name"
+              patch -p1 --forward --dry-run -f < "$use" 2>&1 \
+                | grep -E 'FAILED|Hunk|Reversed|Skipping' | head -6 | sed 's/^/    /' || true
+            fi
+          fi
+        done
+        echo "USB-Arsenal: $APPLIED applied, $SKIPPED already present, ${#FAILED[@]} not applied"
+        if [ "${#FAILED[@]}" -gt 0 ]; then
+          echo "::error::USB Arsenal patches did not apply: ${FAILED[*]}"
+          exit 1
+        fi
+        if [ "$APPLIED" -eq 0 ] && [ "$SKIPPED" -eq 0 ]; then
+          echo "::error::no USB Arsenal patch applied - the $PATCH_DIR mapping is wrong"
+          exit 1
+        fi
+
+        # Gadget/NAT configs from the vendored fragment (single source of
+        # truth). RNDIS left GKI after 5.10, so only enable it there.
+        while IFS= read -r line; do
+          sym="${line%%#*}"
+          sym="$(printf '%s' "$sym" | tr -d ' \t\r')"
+          [ -n "$sym" ] || continue
+          cfg="${sym%%=*}"
+          if [ "$cfg" = "CONFIG_USB_CONFIGFS_RNDIS" ] && [ "$KERNEL_VER" != "5.10" ]; then
+            continue
+          fi
+          "$COMMON_KERNEL_FOLDER/scripts/config" --file "$COMMON_KERNEL_FOLDER/arch/arm64/configs/gki_defconfig" -e "${cfg#CONFIG_}"
+        done < "$USBA_FOLDER/usb-arsenal.fragment"
+
+        echo "✅ USB Arsenal kernel patches applied"
         echo "::endgroup::"
 
     - name: Add Build based configs
@@ -2438,6 +2575,9 @@ runs:
         set +u
         source "$KERNEL_PLATFORM_FOLDER/build/kernel/_setup_env.sh" 2>/dev/null || true
         set -u
+        # Kleaf's _setup_env.sh exports this, but MTK modules repos ship none: without it
+        # gendwarfksyms hashes ANDROID_KABI_RESERVE slots literally and ~2/3 of KMI CRCs drift.
+        export KBUILD_GENDWARFKSYMS_STABLE=1
         
         echo '#!/bin/bash' > "$COMMON_KERNEL_FOLDER/ld-wrapper"
         echo 'ld.lld "$@" --thinlto-jobs=$(nproc --all)' >> "$COMMON_KERNEL_FOLDER/ld-wrapper"
@@ -2596,9 +2736,13 @@ runs:
         if [ -s "$RUNNER_TEMP/gk-stats" ]; then
           echo "genksyms cache: hits $(tr -cd h < "$RUNNER_TEMP/gk-stats" | wc -c), misses $(tr -cd m < "$RUNNER_TEMP/gk-stats" | wc -c), bypass $(tr -cd b < "$RUNNER_TEMP/gk-stats" | wc -c)"
         fi
-        if [ -s "$OUT/Module.symvers" ]; then
-          echo "CRC fingerprint: $(sha256sum < "$OUT/Module.symvers" | cut -c1-16) (Module.symvers)"
-        fi
+        
+        for symvers in "$OUT/Module.symvers" "$OUT/vmlinux.symvers"; do
+          if [ -s "$symvers" ]; then
+            echo "CRC fingerprint: $(sha256sum < "$symvers" | cut -c1-16) ($(basename "$symvers"))"
+            break
+          fi
+        done
         
         IMG="$OUT/arch/arm64/boot/Image"
         if [ ! -f "$IMG" ]; then
@@ -2689,9 +2833,9 @@ runs:
           # -> skip GKI CRC-changed for those generic refs;
           # previous-release comparison remains.
           GKI_CHANGED_SCOPE="full"
-          if [[ "$GKI_REF" != */android/abi_gki_aarch64.* && ( "$OP_BRANCH" == wild/mt* || "$OP_BRANCH" == "wild/sm8975" ) ]]; then
-            GKI_CHANGED_SCOPE="none"
-          fi
+          # if [[ "$GKI_REF" != */android/abi_gki_aarch64.* && ( "$OP_BRANCH" == wild/mt* || "$OP_BRANCH" == "wild/sm8975" ) ]]; then
+          #   GKI_CHANGED_SCOPE="none"
+          # fi
           ARGS+=(--gki-changed-scope "$GKI_CHANGED_SCOPE")
           for rel in gki/aarch64/symbols/base gki/aarch64/symbols/oplus android/abi_gki_aarch64 android/abi_gki_aarch64_oplus; do
             if [ -f "$COMMON_KERNEL_FOLDER/$rel" ]; then
@@ -2975,6 +3119,7 @@ runs:
           echo "Oplus PLC Support: ${{ env.OP_PLC }}"
           echo "USB based ADB gating support: ${{ env.OP_USBADB_GATE }}"
           echo "ADIOS I/O Scheduler: ${{ env.OP_ADIOS }}"
+          echo "USB Arsenal: ${{ env.OP_USBA }}"
           echo ""
           echo "Image SHA256: ${{ steps.collect_stats.outputs.image_sha256 }}"
           echo "AnyKernel3 ZIP SHA256: ${{ steps.create_zip.outputs.zip_sha256 }}"
@@ -3048,6 +3193,7 @@ runs:
           echo "| **Oplus PLC Support** | ${{ env.OP_PLC }} |"
           echo "| **USB based ADB gating support** | ${{ env.OP_USBADB_GATE }} |"
           echo "| **ADIOS I/O Scheduler** | ${{ env.OP_ADIOS }} |"
+          echo "| **USB Arsenal** | ${{ env.OP_USBA }} |"
           
           echo ""
           echo "### 📊 Build Metrics"
