@@ -246,7 +246,7 @@ Flashing this kernel will not void your warranty, but there is always a risk of 
 - 🔌 **Faster SDP charging**: Allow 900mA instead of 500mA for (SDP) USB data ports. (Host data port must support 900ma[USB 3.0 ports])
 - 🔌 **Oplus PLC (Bypass Charging) Support**: Enables plc_support dt only. Requires the [oplus_bypass_charging module](https://github.com/fatalcoder524/oplus_bypass_charging/releases/) for the settings options to control it. [5.10/5.15 kernels only]
 - ♆♆ **USB-ADB Gating**: Control adb state based on USB connection state
-- 🧭 **ADIOS I/O Scheduler**: Adaptive I/O scheduler for lower latency under storage load (default elevator; not available on 6.1.57/6.1.75 kernels)
+- 🧭 **ADIOS I/O Scheduler (v4.0.0-rc1)**: Adaptive I/O scheduler for lower latency under storage load (default elevator; not available on 6.1.57/6.1.75 kernels)
 - 🧰 **USB Arsenal Support**: Turn your phone into a USB mass-storage/CD-ROM device, NCM/RNDIS network gadget with NAT tethering, and HID keyboard/mouse (requires the [USB Arsenal](https://github.com/ravindu644/USB-Arsenal) app)
 
 ---
@@ -277,9 +277,8 @@ You can also find Installation instructions in the release notes.
 | **SUSFS Module** | sidex15 | [![GitHub](https://img.shields.io/badge/GitHub-sidex15-blue?style=flat-square&logo=github)](https://github.com/sidex15) |
 | **Sultan Kernels** | kerneltoast | [![GitHub](https://img.shields.io/badge/GitHub-kerneltoast-blue?style=flat-square&logo=github)](https://github.com/kerneltoast) |
 | **Baseband Guard** | vc-teahouse | [![GitHub](https://img.shields.io/badge/GitHub-vc--teahouse-blue?style=flat-square&logo=github)](https://github.com/vc-teahouse/Baseband-guard.git) |
-| **Droidspaces** | ravindu644 | [![GitHub](https://img.shields.io/badge/GitHub-ravindu644-blue?style=flat-square&logo=github)](https://github.com/ravindu644/Droidspaces-OSS.git) |
+| **Droidspaces**<br/>**USB Arsenal** | ravindu644 | [![GitHub](https://img.shields.io/badge/GitHub-ravindu644-blue?style=flat-square&logo=github)](https://github.com/ravindu644/Droidspaces-OSS.git)<br/>[![GitHub](https://img.shields.io/badge/GitHub-ravindu644-blue?style=flat-square&logo=github)](https://github.com/ravindu644/USB-Arsenal) |
 | **ADIOS** | firelzrd | [![GitHub](https://img.shields.io/badge/GitHub-firelzrd-blue?style=flat-square&logo=github)](https://github.com/firelzrd/adios) |
-| **USB Arsenal** | ravindu644 | [![GitHub](https://img.shields.io/badge/GitHub-ravindu644-blue?style=flat-square&logo=github)](https://github.com/ravindu644/USB-Arsenal) |
 
 </div>
 
